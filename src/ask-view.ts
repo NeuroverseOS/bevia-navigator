@@ -1,309 +1,745 @@
-// Bevia — Ask Bevia (the conversational Molly + Spock panel).
-//
-// The docked sidebar form of the two-voice interaction the
-// librarian-consultant spec (§2) called for. Where ask.ts is the
-// one-shot modal, this is the persistent panel: a running thread you
-// converse with, the MCP-like Mind surface that lives beside the editor.
-//
-//   - THE LIBRARIAN (codename Molly) — answers grounded in your own
-//     work, via recall. Cartographic: what your substrate actually holds.
-//   - THE CONSULTANT (codename Spock) — takes it forward: an
-//     invitational move that supports how you work (ADR-0207). Never a
-//     command; the human stays the agent.
-//
-// Pull = BYOK — every question runs on the user's own AI key. Read-only:
-// the panel never touches the user's notes (Navigator doctrine — a Mind
-// surface that projects, never mutates). Backed by the /molly-ask EF,
-// the same backend the modal uses.
-
-import { ItemView, WorkspaceLeaf } from "obsidian";
-import { fetchMollyAsk, BeviaApiError, type MollyAskResponse } from "./api";
+import { ItemView, TFile, WorkspaceLeaf } from "obsidian";
 import type BeviaNavigatorPlugin from "./main";
-
+import { askTurn, beviaStatus, checkClaim, coachTurn, coachWords, keepNote, KEEP_NAME_PLACEHOLDER, KEEP_WHO, type KeepWho, type AskReply, type CaptureState, type ChatTurn, type CheckReply, type CoachReply, LOOKING_AT_VIEW_EXCERPT, } from "./chat-client";
+import { isBeviaCopy, understandingAnchor } from "./locked-notes";
+import { GRAPH_RECIPES, currentGraphRecipe } from "./graph-recipes";
+import { keepLine, noteForSource, sourceAndDate, statusLine, type SourcedItem } from "./mcp-replies";
 export const BEVIA_ASK_VIEW_TYPE = "bevia-ask-view";
-
-const SUGGESTIONS = [
-  "What did I do the last time onboarding broke?",
-  "What have I been circling without resolving?",
-  "Where is my thinking spending the most time lately?",
-];
-
-export class BeviaAskView extends ItemView {
-  plugin: BeviaNavigatorPlugin;
-  private thread: HTMLElement | null = null;
-  private input: HTMLTextAreaElement | null = null;
-  private askBtn: HTMLButtonElement | null = null;
-  private busy = false;
-  /** Question handed in before the shell finished rendering (the
-   *  suggestion-chip path opens the view and asks in one gesture);
-   *  consumed at the end of onOpen. */
-  private pendingQuestion: string | null = null;
-
-  constructor(leaf: WorkspaceLeaf, plugin: BeviaNavigatorPlugin) {
-    super(leaf);
-    this.plugin = plugin;
-  }
-
-  getViewType(): string {
-    return BEVIA_ASK_VIEW_TYPE;
-  }
-
-  getDisplayText(): string {
-    return "Ask Bevia";
-  }
-
-  getIcon(): string {
-    return "messages-square";
-  }
-
-  async onOpen(): Promise<void> {
-    this.renderShell();
-    if (this.pendingQuestion) {
-      const q = this.pendingQuestion;
-      this.pendingQuestion = null;
-      if (this.input) this.input.value = q;
-      void this.run();
+type Mode = "ask" | "coach";
+const GENERAL_LEGEND = "Grey sentences are general knowledge, not from your World.";
+const SHOWN_CITES = 6;
+const newId = (): string => window.crypto?.randomUUID?.() ?? `chat-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+export class BeviaChatView extends ItemView {
+    plugin: BeviaNavigatorPlugin;
+    private mode: Mode = "ask";
+    private askChat = newId();
+    private coachChat = newId();
+    private askHistory: ChatTurn[] = [];
+    private coachHistory: Array<{
+        speaker: "her" | "coach";
+        text: string;
+    }> = [];
+    private goal = "";
+    private busy = false;
+    private threadEl: HTMLElement | null = null;
+    private inputEl: HTMLTextAreaElement | null = null;
+    private sendEl: HTMLButtonElement | null = null;
+    private keepEl: HTMLButtonElement | null = null;
+    private statusEl: HTMLElement | null = null;
+    private statusText = "";
+    private pending: {
+        kind: "ask" | "check" | "keep";
+        text: string;
+    } | null = null;
+    private saved: Record<Mode, HTMLElement | null> = { ask: null, coach: null };
+    private lookingAt: TFile | null = null;
+    private offered: TFile | null = null;
+    private lookingView: string | null = null;
+    private offeredView: string | null = null;
+    private refs = new Map<string, {
+        kind: string;
+        id: string;
+    }>();
+    private lookingEl: HTMLElement | null = null;
+    constructor(leaf: WorkspaceLeaf, plugin: BeviaNavigatorPlugin) {
+        super(leaf);
+        this.plugin = plugin;
     }
-  }
-
-  async onClose(): Promise<void> {
-    this.thread = null;
-    this.input = null;
-    this.askBtn = null;
-  }
-
-  /** External hook — the Navigator place card's Ask verb activates
-   *  this view and puts the cursor in the composer. */
-  focusInput(): void {
-    this.input?.focus();
-  }
-
-  private renderShell(): void {
-    const root = this.contentEl;
-    root.empty();
-    root.addClass("bv-u-display-flex");
-    root.addClass("bv-u-flex-direction-column");
-    root.addClass("bv-u-height-100");
-    root.addClass("bv-u-padding-0");
-
-    // Header — eyebrow + lede. Fixed at the top.
-    const header = root.createDiv();
-    header.addClass("bv-u-padding-12px-14px-8px");
-    header.addClass("bv-u-border-bottom-1px-solid-background-modifier-border");
-    header.createEl("div", { cls: "bevia-eyebrow", text: "ASK BEVIA" });
-    const lede = header.createEl("p", {
-      text: "The Librarian answers from your own work; the Consultant takes it further. Runs on your AI key — never touches your notes.",
-    });
-    lede.addClass("bv-u-color-text-muted");
-    lede.addClass("bv-u-font-size-12_5px");
-    lede.addClass("bv-u-line-height-1_45");
-    lede.addClass("bv-u-margin-4px-0-0");
-
-    // Conversation thread — scrolls.
-    const thread = root.createDiv();
-    thread.addClass("bv-u-flex-1-1-auto");
-    thread.addClass("bv-u-overflow-y-auto");
-    thread.addClass("bv-u-padding-12px-14px");
-    this.thread = thread;
-    this.renderEmptyState();
-
-    // Composer — pinned at the bottom.
-    const composer = root.createDiv();
-    composer.addClass("bv-u-border-top-1px-solid-background-modifier-border");
-    composer.addClass("bv-u-padding-10px-12px");
-    composer.addClass("bv-u-display-flex");
-    composer.addClass("bv-u-flex-direction-column");
-    composer.addClass("bv-u-gap-8px");
-
-    const input = composer.createEl("textarea", {
-      attr: { rows: "2", placeholder: "Ask your map a question…" },
-    });
-    input.addClass("bv-u-width-100");
-    input.addClass("bv-u-resize-vertical");
-    this.input = input;
-
-    const askBtn = composer.createEl("button", { text: "Ask", cls: "mod-cta" });
-    this.askBtn = askBtn;
-
-    askBtn.onclick = () => void this.run();
-    // Enter sends (chat convention); Shift+Enter makes a newline.
-    input.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
-        ev.preventDefault();
-        void this.run();
-      }
-    });
-  }
-
-  /** First-run state — explains the panel and offers seed questions. */
-  private renderEmptyState(): void {
-    if (!this.thread) return;
-    this.thread.empty();
-    const wrap = this.thread.createDiv();
-    wrap.addClass("bv-u-color-text-muted");
-    wrap.addClass("bv-u-font-size-13px");
-    wrap.createEl("p", {
-      text: "Ask anything about what you've worked out. Two voices answer:",
-    }).addClass("bv-u-margin-0-0-8px");
-
-    const voices = wrap.createEl("ul");
-    voices.addClass("bv-u-margin-0-0-14px");
-    voices.addClass("bv-u-padding-left-18px");
-    voices.addClass("bv-u-line-height-1_5");
-    const lib = voices.createEl("li");
-    lib.createEl("b", { text: "The Librarian" });
-    lib.appendText(" — grounded in your own map.");
-    const con = voices.createEl("li");
-    const conB = con.createEl("b", { text: "The Consultant" });
-    conB.addClass("bv-u-color-text-accent");
-    con.appendText(" — a forward move for how you work.");
-
-    const tryEl = wrap.createEl("div", { cls: "bevia-eyebrow", text: "TRY" });
-    tryEl.addClass("bv-u-margin-bottom-6px");
-    for (const s of SUGGESTIONS) {
-      const chip = wrap.createEl("button", { text: s });
-      chip.addClass("bv-u-display-block");
-      chip.addClass("bv-u-width-100");
-      chip.addClass("bv-u-text-align-left");
-      chip.addClass("bv-u-margin-0-0-6px");
-      chip.addClass("bv-u-padding-7px-10px");
-      chip.addClass("bv-u-font-size-12_5px");
-      chip.addClass("bv-u-cursor-pointer");
-      chip.onclick = () => {
-        if (this.input) this.input.value = s;
-        void this.run();
-      };
+    getViewType(): string {
+        return BEVIA_ASK_VIEW_TYPE;
     }
-  }
-
-  private async run(): Promise<void> {
-    if (this.busy || !this.input || !this.thread) return;
-    const message = this.input.value.trim();
-    if (!message) {
-      this.input.focus();
-      return;
+    getDisplayText(): string {
+        return "Bevia Chat";
     }
-
-    // First real question clears the empty state.
-    if (this.thread.querySelector("button")) this.thread.empty();
-
-    this.busy = true;
-    if (this.askBtn) this.askBtn.disabled = true;
-    this.input.value = "";
-
-    this.appendQuestion(message);
-    const pending = this.appendPending();
-
-    try {
-      const res = await fetchMollyAsk(message);
-      pending.remove();
-      this.appendAnswer(res);
-    } catch (e) {
-      pending.remove();
-      const msg = e instanceof BeviaApiError ? e.message : String(e);
-      const err = this.thread.createEl("p", { text: msg });
-      err.addClass("bv-u-color-text-error");
-      err.addClass("bv-u-font-size-13px");
-    } finally {
-      this.busy = false;
-      if (this.askBtn) this.askBtn.disabled = false;
-      this.scrollToEnd();
+    getIcon(): string {
+        return "messages-square";
     }
-  }
-
-  private appendQuestion(text: string): void {
-    if (!this.thread) return;
-    const box = this.thread.createDiv();
-    box.addClass("bv-u-margin-0-0-10px");
-    box.addClass("bv-u-padding-8px-10px");
-    box.addClass("bv-u-background-background-secondary");
-    box.addClass("bv-u-border-radius-8px");
-    const q = box.createEl("p", { text });
-    q.addClass("bv-u-margin-0");
-    q.addClass("bv-u-font-size-13_5px");
-    q.addClass("bv-u-font-weight-600");
-    q.addClass("bv-u-line-height-1_45");
-    this.scrollToEnd();
-  }
-
-  private appendPending(): HTMLElement {
-    const box = this.thread!.createDiv();
-    box.addClass("bv-u-margin-0-0-16px");
-    const p = box.createEl("p", { text: "Bevia is thinking…" });
-    p.addClass("bv-u-color-text-muted");
-    p.addClass("bv-u-font-size-13px");
-    p.addClass("bv-u-margin-0");
-    this.scrollToEnd();
-    return box;
-  }
-
-  private appendAnswer(res: MollyAskResponse): void {
-    if (!this.thread) return;
-    const box = this.thread.createDiv();
-    box.addClass("bv-u-margin-0-0-18px");
-
-    const section = (label: string, body: string, accent: boolean): void => {
-      if (!body || !body.trim()) return;
-      const tag = box.createEl("div", { cls: "bevia-eyebrow", text: label });
-      tag.addClass("bv-u-margin-top-0");
-      if (accent) tag.addClass("bv-u-color-text-accent");
-      const p = box.createEl("p", { text: body.trim() });
-      p.addClass("bv-u-margin-2px-0-12px");
-      p.addClass("bv-u-line-height-1_5");
-      p.addClass("bv-u-font-size-13_5px");
-      if (accent) p.addClass("bv-u-color-text-accent");
-    };
-    // Librarian (grounded) plain; Consultant (Spock — forward) in the
-    // theme accent: the "work-with-AI move" signal used across surfaces.
-    // Bevia Local degraded answers are the engine's deterministic grounded
-    // readout — label them for what they are, never as narration.
-    section(res.degraded ? "FROM YOUR MAP" : "THE LIBRARIAN", res.librarian, false);
-    section("THE CONSULTANT", res.consultant, true);
-    if (res.degraded) {
-      const note = box.createEl("p", {
-        text: "Answered straight from your map — no AI narration ran on this one.",
-      });
-      note.addClass("bv-u-color-text-muted");
-      note.addClass("bv-u-font-size-12px");
-      note.addClass("bv-u-margin-0-0-8px");
+    async onOpen(): Promise<void> {
+        this.noteOpened(this.app.workspace.getActiveFile());
+        this.registerEvent(this.app.workspace.on("file-open", (f) => this.noteOpened(f)));
+        this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => {
+            if (leaf?.view?.getViewType() === "graph")
+                void currentGraphRecipe(this.plugin).then((k) => this.viewShown(k));
+        }));
+        this.render();
+        void this.refreshStatus();
+        if (this.pending) {
+            const p = this.pending;
+            this.pending = null;
+            if (p.kind === "ask")
+                this.askQuestion(p.text);
+            else if (p.kind === "check")
+                this.checkText(p.text);
+            else
+                this.keepText(p.text);
+        }
     }
-
-    if (res.evidence && res.evidence.length > 0) {
-      const ev = box.createEl("details");
-      const sum = ev.createEl("summary", {
-        text: `Grounded in ${res.evidence.length} territor${res.evidence.length === 1 ? "y" : "ies"}`,
-      });
-      sum.addClass("bv-u-cursor-pointer");
-      sum.addClass("bv-u-color-text-muted");
-      sum.addClass("bv-u-font-size-12_5px");
-      for (const e of res.evidence) {
-        const row = ev.createEl("div");
-        row.addClass("bv-u-font-size-12px");
-        row.addClass("bv-u-color-text-muted");
-        row.addClass("bv-u-margin-5px-0");
-        row.createEl("b", { text: e.label });
-        const similarity =
-          typeof e.similarity === "number" ? ` · similarity ${e.similarity.toFixed(2)}` : "";
-        row.appendText(
-          ` — ${e.summary}${e.what_changed ? ` · what changed: ${e.what_changed}` : ""}${similarity}`,
-        );
-      }
+    async onClose(): Promise<void> {
+        this.threadEl = null;
+        this.inputEl = null;
+        this.sendEl = null;
+        this.keepEl = null;
+        this.statusEl = null;
     }
-  }
-
-  private scrollToEnd(): void {
-    if (this.thread) this.thread.scrollTop = this.thread.scrollHeight;
-  }
-
-  /** Let an external caller (ribbon/command/suggestion chip) preseed a
-   *  question and run it. Safe to call before the shell renders — the
-   *  question queues and fires at the end of onOpen. */
-  askQuestion(question: string): void {
-    if (!this.input || !this.thread) {
-      this.pendingQuestion = question;
-      return;
+    askQuestion(question: string): void {
+        if (!this.inputEl) {
+            this.pending = { kind: "ask", text: question };
+            return;
+        }
+        if (this.mode !== "ask")
+            this.switchMode("ask");
+        this.inputEl.value = question;
+        void this.send();
     }
-    this.input.value = question;
-    void this.run();
-  }
+    checkText(claim: string): void {
+        if (!this.inputEl) {
+            this.pending = { kind: "check", text: claim };
+            return;
+        }
+        if (this.mode !== "ask")
+            this.switchMode("ask");
+        void this.check(claim);
+    }
+    keepText(text: string): void {
+        if (!this.inputEl) {
+            this.pending = { kind: "keep", text };
+            return;
+        }
+        if (this.mode !== "ask")
+            this.switchMode("ask");
+        this.askWhoWrote(text);
+    }
+    private askWhoWrote(text: string): void {
+        if (this.busy || !this.threadEl)
+            return;
+        this.threadEl.querySelector(".bevia-chat-empty")?.remove();
+        this.appendLabelled("Keep this", text);
+        const box = this.threadEl.createDiv({ cls: "bevia-chat-reply" });
+        this.label(box, "Who wrote this?");
+        const opts = box.createDiv({ cls: "bevia-chat-options" });
+        for (const o of KEEP_WHO) {
+            const b = opts.createEl("button", { text: o.label });
+            b.onclick = () => { box.remove(); void this.keep(text, o.who, false); };
+        }
+        const row = opts.createDiv({ cls: "bevia-chat-keep-name" });
+        const input = row.createEl("input", { attr: { type: "text", placeholder: KEEP_NAME_PLACEHOLDER } });
+        const go = row.createEl("button", { text: "Keep" });
+        const keepAsTheirs = () => { box.remove(); void this.keep(text, "someone_else", false, input.value); };
+        go.onclick = keepAsTheirs;
+        input.onkeydown = (e: KeyboardEvent) => { if (e.key === "Enter") {
+            e.preventDefault();
+            keepAsTheirs();
+        } };
+        this.scrollToEnd();
+    }
+    private render(): void {
+        const root = this.contentEl;
+        root.empty();
+        root.addClass("bevia-chat");
+        const header = root.createDiv({ cls: "bevia-chat-header" });
+        const tabs = header.createDiv({ cls: "bevia-chat-tabs" });
+        for (const m of ["ask", "coach"] as Mode[]) {
+            const b = tabs.createEl("button", { text: m === "ask" ? "Ask" : "Coach", cls: m === this.mode ? "bevia-chat-tab is-active" : "bevia-chat-tab" });
+            b.onclick = () => this.switchMode(m);
+        }
+        const fresh = header.createEl("button", { text: "New chat", cls: "bevia-chat-new" });
+        fresh.onclick = () => this.newChat();
+        this.statusEl = root.createEl("p", { cls: "bevia-chat-status bevia-chat-muted bevia-chat-small", text: this.statusText });
+        this.lookingEl = root.createDiv({ cls: "bevia-chat-looking bevia-chat-small" });
+        this.drawLooking();
+        if (this.mode === "coach") {
+            const goal = root.createEl("input", { cls: "bevia-chat-goal", attr: { type: "text", placeholder: "Your goal (optional) — what Coach should help with" } });
+            goal.value = this.goal;
+            goal.oninput = () => (this.goal = goal.value);
+        }
+        this.threadEl = root.createDiv({ cls: "bevia-chat-thread" });
+        const kept = this.saved[this.mode];
+        if (kept && kept.childElementCount > 0) {
+            for (const child of Array.from(kept.childNodes))
+                this.threadEl.appendChild(child);
+        }
+        else {
+            this.renderEmpty();
+        }
+        this.saved[this.mode] = this.threadEl;
+        const composer = root.createDiv({ cls: "bevia-chat-composer" });
+        this.inputEl = composer.createEl("textarea", {
+            attr: { rows: "2", placeholder: this.mode === "ask" ? "Ask about your World…" : "Talk it through with Coach…" },
+        });
+        const actions = composer.createDiv({ cls: "bevia-chat-actions" });
+        this.sendEl = actions.createEl("button", { text: this.mode === "ask" ? "Ask" : "Send", cls: "mod-cta" });
+        this.sendEl.onclick = () => void this.send();
+        this.keepEl = null;
+        if (this.mode === "ask") {
+            this.keepEl = actions.createEl("button", { text: "Keep", attr: { title: "Keep what you typed in your World as a note" } });
+            this.keepEl.onclick = () => {
+                const text = this.inputEl?.value.trim() ?? "";
+                if (!text)
+                    return void this.inputEl?.focus();
+                if (this.inputEl)
+                    this.inputEl.value = "";
+                void this.keep(text);
+            };
+        }
+        this.inputEl.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+                ev.preventDefault();
+                void this.send();
+            }
+        });
+        this.scrollToEnd();
+    }
+    startFrom(f: TFile | null, ref: {
+        kind: string;
+        id: string;
+    } | null): void {
+        if (f && ref)
+            this.refs.set(f.path, ref);
+        if (this.mode !== "ask")
+            this.switchMode("ask");
+        if (!f)
+            return;
+        if (this.askHistory.length === 0) {
+            this.lookingAt = f;
+            this.offered = null;
+            this.lookingView = null;
+            this.offeredView = null;
+        }
+        else if (f.path !== this.lookingAt?.path)
+            this.offered = f;
+        this.drawLooking();
+        this.inputEl?.focus();
+    }
+    private noteOpened(f: TFile | null): void {
+        if (!f || f.extension !== "md")
+            return;
+        if (this.askHistory.length === 0) {
+            this.lookingAt = f;
+            this.offered = null;
+            this.lookingView = null;
+            this.offeredView = null;
+        }
+        else if (f.path !== this.lookingAt?.path) {
+            this.offered = f;
+            this.offeredView = null;
+        }
+        this.drawLooking();
+    }
+    viewShown(key: string | null): void {
+        if (!key || !GRAPH_RECIPES.some((r) => r.key === key))
+            return;
+        if (this.askHistory.length === 0) {
+            this.lookingView = key;
+            this.lookingAt = null;
+            this.offered = null;
+            this.offeredView = null;
+        }
+        else if (key !== this.lookingView) {
+            this.offeredView = key;
+            this.offered = null;
+        }
+        this.drawLooking();
+    }
+    private drawLooking(): void {
+        const el = this.lookingEl;
+        if (!el)
+            return;
+        el.empty();
+        if (this.mode !== "ask") {
+            el.hide();
+            return;
+        }
+        el.show();
+        const viewName = (k: string) => `the ${GRAPH_RECIPES.find((r) => r.key === k)?.label ?? k} graph`;
+        if (this.lookingView) {
+            el.createSpan({ cls: "bevia-chat-muted", text: `Looking at: ${viewName(this.lookingView)}` });
+            const clear = el.createEl("button", { cls: "bevia-chat-looking-clear", text: "✕", attr: { title: "Don't use this view", "aria-label": "Don't use this view" } });
+            clear.onclick = () => { this.lookingView = null; this.drawLooking(); };
+        }
+        else if (this.lookingAt) {
+            el.createSpan({ cls: "bevia-chat-muted", text: "Looking at: " });
+            const name = el.createEl("a", { text: this.lookingAt.basename, attr: { href: "#" } });
+            const file = this.lookingAt;
+            name.onclick = (ev) => { ev.preventDefault(); void this.app.workspace.getLeaf(false).openFile(file); };
+            const clear = el.createEl("button", { cls: "bevia-chat-looking-clear", text: "✕", attr: { title: "Don't use this note", "aria-label": "Don't use this note" } });
+            clear.onclick = () => { this.lookingAt = null; this.drawLooking(); };
+        }
+        else {
+            el.createSpan({ cls: "bevia-chat-muted", text: "Not looking at a note." });
+        }
+        if (this.offeredView && this.offeredView !== this.lookingView) {
+            const offer = this.offeredView;
+            const use = el.createEl("button", { cls: "bevia-chat-looking-use", text: `Use ${viewName(offer)} instead` });
+            use.onclick = () => { this.lookingView = offer; this.lookingAt = null; this.offeredView = null; this.drawLooking(); };
+        }
+        if (this.offered && this.offered.path !== this.lookingAt?.path) {
+            const offer = this.offered;
+            const use = el.createEl("button", { cls: "bevia-chat-looking-use", text: `Use “${offer.basename}” instead` });
+            use.onclick = () => { this.lookingAt = offer; this.lookingView = null; this.offered = null; this.drawLooking(); };
+        }
+    }
+    private async lookingAtNow(): Promise<{
+        title: string;
+        excerpt: string;
+        ref?: {
+            kind: string;
+            id: string;
+        } | null;
+        view?: boolean;
+    } | null> {
+        if (this.lookingView)
+            return this.viewNow(this.lookingView);
+        const f = this.lookingAt;
+        if (!f)
+            return null;
+        try {
+            const text = await this.app.vault.cachedRead(f);
+            const body = text.replace(/^---\n[\s\S]*?\n---\n/, "");
+            return { title: f.basename, excerpt: body.slice(0, 2000), ref: this.refs.get(f.path) ?? null };
+        }
+        catch {
+            return { title: f.basename, excerpt: "" };
+        }
+    }
+    private async viewNow(key: string): Promise<{
+        title: string;
+        excerpt: string;
+        view: true;
+    }> {
+        const r = GRAPH_RECIPES.find((x) => x.key === key);
+        const title = `the ${r?.label ?? key} graph`;
+        if (!r)
+            return { title, excerpt: "", view: true };
+        const files = this.app.vault.getMarkdownFiles();
+        const parts: string[] = [r.desc];
+        let room = LOOKING_AT_VIEW_EXCERPT;
+        for (const g of r.groups) {
+            if (room <= 0)
+                break;
+            const path = /^path:"([^"]+)"$/.exec(g.query)?.[1];
+            const tag = /^tag:#(\S+)$/.exec(g.query)?.[1];
+            const hits = path
+                ? files.filter((f) => f.path === `${path}.md` || f.path.startsWith(`${path}/`))
+                : tag ? files.filter((f) => { const t: unknown = this.app.metadataCache.getFileCache(f)?.frontmatter?.tags; return Array.isArray(t) && t.includes(tag); }) : [];
+            if (path) {
+                for (const f of hits.slice(0, 12)) {
+                    if (room <= 0)
+                        break;
+                    const body = (await this.app.vault.cachedRead(f)).replace(/^---\n[\s\S]*?\n---\n/, "").slice(0, Math.min(room, 700));
+                    parts.push(`${f.basename}: ${body}`);
+                    room -= body.length;
+                }
+            }
+            else if (hits.length > 0 && g === r.groups[0]) {
+                const names = hits.slice(0, 40).map((f) => f.basename).join("; ");
+                parts.push(`${hits.length} shown, among them: ${names}`);
+                room -= names.length;
+            }
+        }
+        return { title, excerpt: parts.join("\n"), view: true };
+    }
+    private switchMode(m: Mode): void {
+        if (m === this.mode || this.busy)
+            return;
+        this.mode = m;
+        this.render();
+    }
+    private newChat(): void {
+        if (this.busy)
+            return;
+        if (this.mode === "ask") {
+            this.askChat = newId();
+            this.askHistory = [];
+            if (this.offeredView) {
+                this.lookingView = this.offeredView;
+                this.lookingAt = null;
+            }
+            else if (this.offered || !this.lookingView) {
+                this.lookingAt = this.offered ?? this.app.workspace.getActiveFile() ?? this.lookingAt;
+                this.lookingView = null;
+            }
+            this.offered = null;
+            this.offeredView = null;
+        }
+        else {
+            this.coachChat = newId();
+            this.coachHistory = [];
+        }
+        this.saved[this.mode] = null;
+        this.render();
+        void this.refreshStatus();
+    }
+    private async refreshStatus(): Promise<void> {
+        const line = statusLine(await beviaStatus());
+        this.statusText = line;
+        this.statusEl?.setText(line);
+    }
+    private renderEmpty(): void {
+        const el = this.threadEl!.createDiv({ cls: "bevia-chat-empty" });
+        if (this.mode === "ask") {
+            el.createEl("p", { text: "Ask anything. What comes from your World links to where it came from; general knowledge is shown in grey." });
+        }
+        else {
+            el.createEl("p", { text: "Coach helps you think something through. It asks one question at a time, and gives options only when you ask for advice." });
+        }
+        el.createEl("p", { cls: "bevia-chat-muted", text: "This chat is kept in your World and read like any conversation." });
+    }
+    private async send(): Promise<void> {
+        if (this.busy || !this.inputEl || !this.threadEl)
+            return;
+        const text = this.inputEl.value.trim();
+        if (!text) {
+            this.inputEl.focus();
+            return;
+        }
+        this.threadEl.querySelector(".bevia-chat-empty")?.remove();
+        this.inputEl.value = "";
+        this.setBusy(true);
+        const savedEl = this.appendMine(text);
+        const onCapture = (s: CaptureState): void => this.showCapture(savedEl, s);
+        const wait = this.appendWaiting(this.mode === "ask" ? "Bevia is looking…" : "Coach is thinking…");
+        try {
+            if (this.mode === "ask") {
+                const reply = await askTurn({ chatId: this.askChat, question: text, history: this.askHistory, lookingAt: await this.lookingAtNow(), onCapture });
+                wait.remove();
+                this.askHistory.push({ speaker: "person", text });
+                if (reply.kind === "answer" && reply.text)
+                    this.askHistory.push({ speaker: "bevia", text: reply.text });
+                this.appendAsk(reply);
+                if (reply.kind === "unavailable")
+                    void this.refreshStatus();
+            }
+            else {
+                const reply = await coachTurn({ chatId: this.coachChat, message: text, goal: this.goal, thread: this.coachHistory, onCapture });
+                wait.remove();
+                this.coachHistory.push({ speaker: "her", text });
+                if (reply.kind === "reply")
+                    this.coachHistory.push({ speaker: "coach", text: coachWords(reply) });
+                this.appendCoach(reply);
+                if (reply.kind === "unavailable")
+                    void this.refreshStatus();
+            }
+        }
+        finally {
+            this.setBusy(false);
+            this.scrollToEnd();
+        }
+    }
+    private async choose(question: string, answers: string, chosen: unknown, attemptsUsed: number, label: string): Promise<void> {
+        if (this.busy || !this.threadEl)
+            return;
+        this.setBusy(true);
+        this.appendMine(label).querySelector(".bevia-chat-saved")?.remove();
+        const wait = this.appendWaiting("Bevia is looking…");
+        try {
+            const reply = await askTurn({ chatId: this.askChat, question, history: this.askHistory, lookingAt: await this.lookingAtNow(), clarification: { answers, chosen, attempts_used: attemptsUsed } });
+            wait.remove();
+            if (reply.kind === "answer" && reply.text)
+                this.askHistory.push({ speaker: "bevia", text: reply.text });
+            this.appendAsk(reply, question);
+        }
+        finally {
+            this.setBusy(false);
+            this.scrollToEnd();
+        }
+    }
+    private async check(claim: string): Promise<void> {
+        if (this.busy || !this.threadEl)
+            return;
+        this.threadEl.querySelector(".bevia-chat-empty")?.remove();
+        this.setBusy(true);
+        this.appendLabelled("Check this", claim);
+        const wait = this.appendWaiting("Bevia is checking…");
+        try {
+            const reply = await checkClaim(claim);
+            wait.remove();
+            this.appendCheck(reply);
+            if (reply.kind === "unavailable")
+                void this.refreshStatus();
+        }
+        finally {
+            this.setBusy(false);
+            this.scrollToEnd();
+        }
+    }
+    private async keep(text: string, who: KeepWho = "me", show = true, name?: string): Promise<void> {
+        if (this.busy || !this.threadEl)
+            return;
+        this.threadEl.querySelector(".bevia-chat-empty")?.remove();
+        this.setBusy(true);
+        if (show)
+            this.appendLabelled("Keep this", text);
+        const wait = this.appendWaiting("Saving…");
+        try {
+            const reply = await keepNote(newId(), text, who, name);
+            wait.remove();
+            const box = this.threadEl.createDiv({ cls: "bevia-chat-reply" });
+            const theirs = (name ?? "").trim();
+            const whose = who === "me" ? "as yours" : who === "me_and_ai" ? "as yours with an AI" : theirs ? `as ${theirs}’s` : "as someone else’s";
+            box.createEl("p", { cls: "bevia-chat-muted", text: reply.kind === "kept" ? (reply.kept > 0 ? `${keepLine(reply)} Saved ${whose}.` : keepLine(reply)) : reply.reason });
+            if (reply.kind === "unavailable")
+                void this.refreshStatus();
+        }
+        finally {
+            this.setBusy(false);
+            this.scrollToEnd();
+        }
+    }
+    private setBusy(b: boolean): void {
+        this.busy = b;
+        if (this.sendEl)
+            this.sendEl.disabled = b;
+        if (this.keepEl)
+            this.keepEl.disabled = b;
+    }
+    private appendLabelled(what: string, text: string): void {
+        const box = this.threadEl!.createDiv({ cls: "bevia-chat-mine" });
+        this.label(box, what);
+        box.createEl("p", { text });
+        this.scrollToEnd();
+    }
+    private appendMine(text: string): HTMLElement {
+        const box = this.threadEl!.createDiv({ cls: "bevia-chat-mine" });
+        box.createEl("p", { text });
+        box.createSpan({ cls: "bevia-chat-saved" });
+        this.scrollToEnd();
+        return box;
+    }
+    private showCapture(box: HTMLElement, s: CaptureState): void {
+        const el = box.querySelector(".bevia-chat-saved");
+        if (!el)
+            return;
+        el.setText(s === "saving" ? "Saving…" : s === "saved" ? "Saved to your World" : "Not saved to your World");
+        el.toggleClass("is-failed", s === "failed");
+    }
+    private appendWaiting(text: string): HTMLElement {
+        const el = this.threadEl!.createEl("p", { cls: "bevia-chat-muted", text });
+        this.scrollToEnd();
+        return el;
+    }
+    private label(parent: HTMLElement, text: string): void {
+        parent.createDiv({ cls: "bevia-label", text });
+    }
+    private appendAsk(r: AskReply, question = ""): void {
+        const box = this.threadEl!.createDiv({ cls: "bevia-chat-reply" });
+        if (r.kind === "unavailable") {
+            box.createEl("p", { cls: "bevia-chat-muted", text: r.reason });
+            return;
+        }
+        if (r.kind === "clarify") {
+            this.label(box, "Bevia needs one thing first");
+            box.createEl("p", { text: r.question });
+            const opts = box.createDiv({ cls: "bevia-chat-options" });
+            const asked = question || this.askHistory.filter((t) => t.speaker === "person").slice(-1)[0]?.text || "";
+            for (const o of r.options) {
+                const b = opts.createEl("button", { text: o.label });
+                b.onclick = () => void this.choose(asked, r.id, o.value, r.attemptsUsed, o.label);
+            }
+            return;
+        }
+        this.label(box, r.cited.length > 0 ? "From your World" : "Answer");
+        this.markedText(box.createEl("p", { cls: "bevia-chat-text" }), r.text || "No answer came back.", r.general);
+        if (r.general.some((g) => r.text.includes(g)))
+            box.createEl("p", { cls: "bevia-chat-muted bevia-chat-small", text: GENERAL_LEGEND });
+        const asked = question || this.askHistory.filter((t) => t.speaker === "person").slice(-1)[0]?.text || "";
+        void this.homesOf(r.cited).then((homes) => {
+            this.whereToFind(box, asked, r.cited, homes);
+            if (r.cited.length > 0)
+                this.cites(box, r.cited, r.considered, new Map(Object.entries(r.labels)), homes);
+            this.scrollToEnd();
+        });
+    }
+    private whereToFind(parent: HTMLElement, question: string, cited: string[], homes: Map<string, {
+        file: TFile;
+        anchor: string;
+    }>): void {
+        const q = ` ${question.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ")} `;
+        const pages: TFile[] = [];
+        for (const f of this.app.vault.getMarkdownFiles()) {
+            if (!/^Bevia\/(World\/(People|Places|Things)|3 Dossiers)\//.test(f.path) || isBeviaCopy(f.path))
+                continue;
+            const fm = this.app.metadataCache.getFileCache(f)?.frontmatter;
+            const names = [f.basename.replace(/\s+\([0-9a-f]{8}\)$/, ""), ...(Array.isArray(fm?.aliases) ? fm.aliases.filter((a: unknown): a is string => typeof a === "string") : [])];
+            if (names.some((n) => { const w = n.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim(); return w.length >= 3 && q.includes(` ${w} `); }))
+                pages.push(f);
+        }
+        pages.sort((a, b) => b.basename.length - a.basename.length);
+        const counted = new Map<TFile, number>();
+        for (const id of cited) {
+            const h = homes.get(id)?.file;
+            if (h)
+                counted.set(h, (counted.get(h) ?? 0) + 1);
+        }
+        const regions = [...counted.entries()].sort((a, b) => b[1] - a[1]).map(([f]) => f);
+        const links = [...new Set([...pages.slice(0, 3), ...regions])].slice(0, 6);
+        if (links.length === 0)
+            return;
+        const wrap = parent.createDiv({ cls: "bevia-chat-where" });
+        this.label(wrap, "Where to find it");
+        const ul = wrap.createEl("ul");
+        for (const f of links) {
+            const a = ul.createEl("li").createEl("a", { text: this.headingOf(f) ?? f.basename, href: "#" });
+            a.onclick = (e) => {
+                e.preventDefault();
+                void this.app.workspace.getLeaf(false).openFile(f);
+            };
+        }
+    }
+    private appendCoach(r: CoachReply): void {
+        const box = this.threadEl!.createDiv({ cls: "bevia-chat-reply" });
+        if (r.kind === "unavailable") {
+            box.createEl("p", { cls: "bevia-chat-muted", text: r.reason });
+            return;
+        }
+        this.label(box, "Coach");
+        if (r.say)
+            box.createEl("p", { cls: "bevia-chat-text", text: r.say });
+        box.createEl("p", { cls: "bevia-chat-text bevia-chat-question", text: r.question });
+        if (r.options.length > 0) {
+            const ol = box.createEl("ol");
+            for (const o of r.options)
+                ol.createEl("li", { text: o });
+        }
+        if (r.evidence.length > 0) {
+            const ids = r.evidence.map((e) => e.matterId);
+            void this.homesOf(ids).then((homes) => { this.cites(box, ids, 0, new Map(r.evidence.map((e) => [e.matterId, e.label])), homes); this.scrollToEnd(); });
+        }
+    }
+    private appendCheck(r: CheckReply): void {
+        const box = this.threadEl!.createDiv({ cls: "bevia-chat-reply" });
+        if (r.kind === "unavailable") {
+            box.createEl("p", { cls: "bevia-chat-muted", text: r.reason });
+            return;
+        }
+        const notes = this.app.vault.getMarkdownFiles().map((f) => ({ path: f.path, name: f.name }));
+        const group = (title: string, items: SourcedItem[]): void => {
+            if (items.length === 0)
+                return;
+            const wrap = box.createDiv({ cls: "bevia-chat-where" });
+            this.label(wrap, title);
+            const ul = wrap.createEl("ul");
+            for (const it of items)
+                this.sourcedItem(ul.createEl("li"), it, notes);
+        };
+        group("What backs it up", r.supports);
+        group("What pushes back", r.pushesBack);
+        if (r.gaps.length > 0 || r.note) {
+            const wrap = box.createDiv({ cls: "bevia-chat-where" });
+            this.label(wrap, "What your World says nothing about");
+            if (r.gaps.length > 0) {
+                const ul = wrap.createEl("ul");
+                for (const g of r.gaps)
+                    ul.createEl("li", { text: g });
+            }
+            if (r.note)
+                wrap.createEl("p", { cls: "bevia-chat-muted bevia-chat-small", text: r.note });
+        }
+    }
+    private sourcedItem(li: HTMLElement, it: SourcedItem, notes: ReadonlyArray<{
+        path: string;
+        name: string;
+    }>): void {
+        li.appendText(it.said);
+        const where = sourceAndDate(it);
+        if (!where)
+            return;
+        const meta = li.createSpan({ cls: "bevia-chat-muted" });
+        meta.appendText(" — ");
+        const path = noteForSource(it.source, notes);
+        const file = path ? this.app.vault.getAbstractFileByPath(path) : null;
+        if (file instanceof TFile && it.source) {
+            const a = meta.createEl("a", { text: it.source, href: "#" });
+            a.onclick = (e) => {
+                e.preventDefault();
+                void this.app.workspace.getLeaf(false).openFile(file);
+            };
+            if (it.date)
+                meta.appendText(`, ${it.date.slice(0, 10)}`);
+        }
+        else {
+            meta.appendText(where);
+        }
+    }
+    private markedText(el: HTMLElement, text: string, general: string[]): void {
+        const marks = [...new Set(general.map((g) => g.trim()).filter(Boolean))].sort((a, b) => b.length - a.length);
+        let runs: Array<{
+            t: string;
+            g: boolean;
+        }> = [{ t: text, g: false }];
+        for (const m of marks) {
+            runs = runs.flatMap((r) => r.g || !r.t.includes(m)
+                ? [r]
+                : r.t.split(m).flatMap((part, i) => (i === 0 ? [{ t: part, g: false }] : [{ t: m, g: true }, { t: part, g: false }])).filter((x) => x.t.length > 0));
+        }
+        for (const r of runs) {
+            if (r.g)
+                el.createSpan({ cls: "bevia-chat-general", text: r.t, attr: { title: "General knowledge — not from your World" } });
+            else
+                el.appendText(r.t);
+        }
+    }
+    private cites(parent: HTMLElement, ids: string[], considered: number, labels: Map<string, string> | undefined, homes: Map<string, {
+        file: TFile;
+        anchor: string;
+    }>): void {
+        const det = parent.createEl("details", { cls: "bevia-chat-cites" });
+        det.createEl("summary", {
+            text: `Based on ${ids.length} understanding${ids.length === 1 ? "" : "s"}${considered > 0 ? ` · ${considered} more checked` : ""}`,
+        });
+        const ul = det.createEl("ul");
+        for (const id of ids.slice(0, SHOWN_CITES)) {
+            const li = ul.createEl("li");
+            const home = homes.get(id);
+            const text = labels?.get(id) || (home ? `An understanding in ${home.file.basename}` : "An understanding not in this vault yet");
+            if (home) {
+                const a = li.createEl("a", { text, href: "#" });
+                a.onclick = (e) => {
+                    e.preventDefault();
+                    void this.app.workspace.openLinkText(`${home.file.path}#^${home.anchor}`, "", false);
+                };
+            }
+            else {
+                li.createSpan({ text, cls: "bevia-chat-muted" });
+            }
+        }
+        if (ids.length > SHOWN_CITES)
+            ul.createEl("li", { cls: "bevia-chat-muted", text: `…and ${ids.length - SHOWN_CITES} more` });
+    }
+    private async homesOf(ids: string[]): Promise<Map<string, {
+        file: TFile;
+        anchor: string;
+    }>> {
+        const out = new Map<string, {
+            file: TFile;
+            anchor: string;
+        }>();
+        if (ids.length === 0)
+            return out;
+        const wanted = new Map<string, string>();
+        for (const id of new Set(ids))
+            wanted.set(await understandingAnchor(id), id);
+        for (const f of this.app.vault.getMarkdownFiles()) {
+            if (!f.path.startsWith("Bevia/World/") || isBeviaCopy(f.path))
+                continue;
+            const blocks = this.app.metadataCache.getFileCache(f)?.blocks;
+            if (!blocks)
+                continue;
+            for (const anchor of Object.keys(blocks)) {
+                const id = wanted.get(anchor);
+                if (id && !out.has(id))
+                    out.set(id, { file: f, anchor });
+            }
+            if (out.size === wanted.size)
+                break;
+        }
+        return out;
+    }
+    private headingOf(f: TFile): string | null {
+        return this.app.metadataCache.getFileCache(f)?.headings?.find((h) => h.level === 1)?.heading ?? null;
+    }
+    private scrollToEnd(): void {
+        const t = this.threadEl;
+        if (t)
+            window.requestAnimationFrame(() => (t.scrollTop = t.scrollHeight));
+    }
 }

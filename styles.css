@@ -230,7 +230,7 @@
   gap: 8px;
 }
 
-/* ─── Query view (v0.2, ADR-0154) ─────────────────────────────────── */
+/* ─── Query view ─────────────────────────────────── */
 
 .bevia-query-controls {
   display: flex;
@@ -319,7 +319,7 @@
   color: var(--text-faint);
 }
 
-/* ─── ADR-0170 Atlas / Mind mode indicators ──────────────────────── */
+/* ─── Atlas / Mind mode indicators ──────────────────────── */
 
 /* Navigator: persistent MIND chip — always visible, never hideable */
 .bevia-mode-chip {
@@ -645,9 +645,8 @@
 }
 
 /* ════════════════════════════════════════════════════════════════════════
- * v27 "Observatory" foundation — the design-system token layer (ADR-0151+).
- * Ported from design/v27-observatory/tokens.js. Scoped under .bevia-v27 so
- * it never disturbs the existing Navigator/Query inspector styling above.
+ * v27 "Observatory" foundation — the design-system token layer.
+ * Scoped under .bevia-v27 so it never disturbs the existing Navigator/Query inspector styling above.
  * The funnel surfaces (Discovery, Connect, Claim) render inside .bevia-v27.
  * ════════════════════════════════════════════════════════════════════════ */
 
@@ -1049,3 +1048,186 @@
 .bevia-status-idle { background: var(--background-secondary); }
 .bevia-dot-ok { background: rgb(40, 160, 90); }
 .bevia-dot-idle { background: var(--text-faint); }
+
+/* ── Bevia Chat (Ask | Coach) ─────────────────────────────────────── */
+.bevia-chat { display: flex; flex-direction: column; height: 100%; padding: 0 !important; }
+.bevia-chat-header { display: flex; align-items: center; gap: 6px; padding: 10px 12px 8px; border-bottom: 1px solid var(--background-modifier-border); }
+.bevia-chat-tabs { display: flex; gap: 4px; flex: 1 1 auto; }
+.bevia-chat-tab { font-size: 13px; padding: 4px 12px; }
+.bevia-chat-tab.is-active { background: var(--interactive-accent); color: var(--text-on-accent); }
+.bevia-chat-new { font-size: 12px; padding: 4px 8px; }
+.bevia-chat-goal { margin: 8px 12px 0; width: calc(100% - 24px); font-size: 12.5px; }
+.bevia-chat-thread { flex: 1 1 auto; overflow-y: auto; padding: 12px 14px; }
+.bevia-chat-empty p { font-size: 13px; line-height: 1.5; color: var(--text-muted); margin: 0 0 8px; }
+.bevia-chat-mine { margin: 0 0 10px; padding: 8px 10px; background: var(--background-secondary); border-radius: 8px; }
+.bevia-chat-mine p { margin: 0; font-size: 13.5px; font-weight: 600; line-height: 1.45; white-space: pre-wrap; }
+.bevia-chat-saved { display: block; margin-top: 4px; font-size: 11.5px; color: var(--text-faint); }
+.bevia-chat-saved.is-failed { color: var(--text-error); }
+.bevia-chat-reply { margin: 0 0 16px; }
+.bevia-chat-reply ol { margin: 4px 0 0; padding-left: 20px; font-size: 13.5px; line-height: 1.45; }
+.bevia-chat-text { margin: 4px 0 0; font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; }
+.bevia-chat-question { font-weight: 600; }
+.bevia-chat-general { color: var(--text-muted); }
+.bevia-chat-muted { color: var(--text-muted); font-size: 13px; }
+.bevia-chat-small { font-size: 12px; margin: 6px 0 0; }
+.bevia-chat-options { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.bevia-chat-options button { text-align: left; font-size: 12.5px; }
+.bevia-chat-keep-name { display: flex; gap: 6px; }
+.bevia-chat-keep-name input { flex: 1; min-width: 0; font-size: 12.5px; }
+.bevia-chat-cites { margin-top: 8px; font-size: 12.5px; color: var(--text-muted); }
+.bevia-chat-where { margin-top: 10px; }
+.bevia-chat-where ul { margin: 4px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.6; }
+.bevia-chat-cites summary { cursor: pointer; }
+.bevia-chat-cites ul { margin: 4px 0 0; padding-left: 18px; }
+.bevia-chat-composer { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--background-modifier-border); }
+.bevia-chat-composer textarea { width: 100%; resize: vertical; }
+.bevia-chat-actions { display: flex; gap: 8px; }
+.bevia-chat-actions .mod-cta { flex: 1 1 auto; }
+.bevia-chat-status { margin: 0; padding: 6px 14px 0; }
+.bevia-chat-where li { overflow-wrap: anywhere; }
+
+/* ── The Bevia app's look, in Bevia's own panels (2026-11-15) ─────────────────────────────────────────────────
+   The app's tokens (src/general/mapmaker/views.tsx V2): Inter, slate ink, one blue accent, a pale blue for what
+   is chosen, sentence-case semibold labels. Scoped to Bevia's panels only; Obsidian's own controls stay native. */
+.bevia-navigator, .bevia-chat, .bevia-home {
+  --bv-font: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --bv-ink: #1b2a3d; --bv-ink2: #3c4b5e; --bv-muted: #64748b; --bv-faint: #94a3b8;
+  --bv-line: #e2e8f0; --bv-line-strong: #cbd5e1; --bv-frame: #f8fafc; --bv-card: #ffffff;
+  --bv-blue: #2d6cad; --bv-blue-ink: #1f5a96; --bv-blue-wash: #eef5fd; --bv-blue-line: #bfd6f0;
+  font-family: var(--bv-font);
+  color: var(--bv-ink);
+}
+.theme-dark .bevia-navigator, .theme-dark .bevia-chat, .theme-dark .bevia-home {
+  --bv-ink: #e5ecf4; --bv-ink2: #c3cfdc; --bv-muted: #94a3b8; --bv-faint: #64748b;
+  --bv-line: #2b3746; --bv-line-strong: #3a4859; --bv-frame: #18212c; --bv-card: #111821;
+  --bv-blue: #7fb0e6; --bv-blue-ink: #a9cbf1; --bv-blue-wash: #1b2c40; --bv-blue-line: #2f4c6e;
+}
+.bevia-label { font-family: var(--bv-font); font-size: 13px; font-weight: 600; color: var(--bv-ink2); margin: 0 0 2px; letter-spacing: 0; text-transform: none; }
+.bevia-muted, .bevia-nav-muted, .bevia-chat-muted { color: var(--bv-muted); }
+.bevia-navigator h3, .bevia-home h1, .bevia-home h2 { color: var(--bv-ink); font-weight: 600; letter-spacing: -0.005em; }
+.bevia-navigator h4 { color: var(--bv-ink2); font-weight: 600; font-size: 13px; margin: 14px 0 4px; }
+.bevia-navigator a, .bevia-chat a { color: var(--bv-blue); text-decoration: none; }
+.bevia-navigator a:hover, .bevia-chat a:hover { color: var(--bv-blue-ink); text-decoration: underline; }
+.bevia-navigator button.mod-cta, .bevia-chat button.mod-cta, .bevia-home button.mod-cta {
+  background: var(--bv-blue); color: #fff; border: 1px solid var(--bv-blue); box-shadow: none;
+}
+.bevia-navigator button.mod-cta:hover, .bevia-chat button.mod-cta:hover, .bevia-home button.mod-cta:hover { background: var(--bv-blue-ink); }
+.theme-dark .bevia-navigator button.mod-cta, .theme-dark .bevia-chat button.mod-cta, .theme-dark .bevia-home button.mod-cta { color: #0d1620; }
+
+/* Chat in the app's look */
+.bevia-chat-tab { background: var(--bv-card); color: var(--bv-ink); border: 1px solid var(--bv-line-strong); box-shadow: none; font-weight: 500; }
+.bevia-chat-tab.is-active { background: var(--bv-blue-wash); color: var(--bv-blue-ink); border-color: var(--bv-blue-line); font-weight: 600; }
+.bevia-chat-header, .bevia-chat-composer { border-color: var(--bv-line); }
+.bevia-chat-mine { background: var(--bv-frame); border: 1px solid var(--bv-line); }
+.bevia-chat-general { color: var(--bv-muted); }
+.bevia-chat-question { color: var(--bv-ink); }
+
+/* Home in the app's look */
+.bevia-home-wrap { max-width: 760px; margin: 0 auto; padding: 28px 24px 64px; }
+.bevia-home-wrap h1 { margin: 4px 0 8px; }
+.bevia-home-wrap h2 { margin: 30px 0 4px; font-size: 16px; }
+.bevia-home-status { display: flex; align-items: center; gap: 10px; padding: 12px 14px; margin: 18px 0 10px; border-radius: 10px; border: 1px solid var(--bv-line); background: var(--bv-frame); }
+.bevia-home-status.is-ok { border-color: var(--bv-blue-line); background: var(--bv-blue-wash); }
+.bevia-home-dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; background: var(--bv-faint); }
+.bevia-home-status.is-ok .bevia-home-dot { background: var(--bv-blue); }
+.bevia-home-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+
+/* Your World — the levels as a tree (world-view.ts). */
+.bevia-world-tree h4 { margin: 4px 0 2px; }
+.bevia-world-hint { color: var(--text-muted); font-size: var(--font-ui-small); margin: 0 0 8px; }
+.bevia-world-line { display: flex; align-items: baseline; gap: 6px; padding: 3px 4px; border-radius: 4px; }
+.bevia-world-line:hover { background: var(--background-modifier-hover); }
+.bevia-world-twist { width: 12px; cursor: pointer; color: var(--text-muted); }
+.bevia-world-label { cursor: pointer; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bevia-world-count { color: var(--text-faint); font-size: var(--font-ui-smaller); }
+.bevia-world-children { margin-left: 14px; }
+.bevia-world-worldview > .bevia-world-line .bevia-world-label { font-weight: 600; }
+
+/* See the graph as — one button per view, wrapping on a narrow panel. */
+.bevia-nav-graph-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0 12px; }
+.bevia-nav-graph-row p { width: 100%; margin: 0 0 2px; }
+/* The colour key under the graph buttons. */
+.bevia-nav-legend { display: flex; flex-direction: column; gap: 4px; margin: -4px 0 12px; font-size: var(--font-ui-small); }
+.bevia-nav-legend-row { display: flex; align-items: center; gap: 8px; }
+.bevia-nav-legend-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.bevia-nav-graph-row button { font-size: var(--font-ui-small); padding: 4px 10px; }
+.bevia-nav-graph-row button.is-active { background: var(--bv-ink); color: var(--bv-card); border-color: var(--bv-ink); font-weight: 600; }
+
+/* THE ATTRIBUTION GRAPH: four colours, words on hover only. */
+.bevia-attr { display: flex; flex-direction: column; gap: 4px; margin: 0 0 10px; }
+.bevia-attr-row { display: flex; align-items: center; gap: 6px; }
+.bevia-attr-click { cursor: pointer; }
+.bevia-attr-icon { display: inline-flex; color: var(--text-muted); }
+.bevia-attr-icon svg { width: 14px; height: 14px; }
+.bevia-attr-bar { flex: 1; display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--background-modifier-border); }
+.bevia-attr-part { height: 100%; }
+.bevia-attr-part + .bevia-attr-part { border-left: 1px solid var(--background-primary); }
+.bevia-attr-you { background: var(--color-blue); }
+.bevia-attr-ai { background: var(--color-purple); }
+.bevia-attr-others { background: var(--color-orange); }
+.bevia-attr-unknown { background: var(--text-faint); }
+
+/* Looking at: the note the chat starts from, with ✕ and "Use … instead". */
+.bevia-chat-looking { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 8px; }
+.bevia-chat-looking a { font-weight: 600; }
+.bevia-chat-looking-clear { padding: 0 6px; min-height: 0; height: 20px; font-size: var(--font-ui-smaller); }
+.bevia-chat-looking-use { min-height: 0; height: 24px; font-size: var(--font-ui-smaller); }
+
+/* The chat on every Bevia panel. */
+.bevia-home-chat, .bevia-world-chat { margin: 6px 0 12px; }
+
+/* Bevia Home's three steps (Obsidian first, 2026-12-04). */
+.bevia-home-steps { display: flex; flex-direction: column; gap: 14px; margin: 22px 0 8px; }
+.bevia-home-step { display: flex; gap: 14px; align-items: flex-start; padding: 14px 16px; border: 1px solid var(--bv-line); border-radius: 10px; background: var(--bv-frame); }
+.bevia-home-step.is-done { border-color: var(--bv-blue-line); background: var(--bv-blue-wash); }
+.bevia-home-step-n { flex: 0 0 auto; width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 600; border: 1px solid var(--bv-line); }
+.bevia-home-step.is-done .bevia-home-step-n { background: var(--bv-blue); border-color: var(--bv-blue); color: #fff; }
+.bevia-home-step-body { flex: 1 1 auto; min-width: 0; }
+.bevia-home-step-body p { margin: 4px 0 8px; }
+
+/* Chat with your World is one button everywhere: Obsidian's own accent, as in the side panel. */
+.bevia-home button.mod-cta.bevia-chat-open, .bevia-navigator button.mod-cta.bevia-chat-open, .bevia-chat button.mod-cta.bevia-chat-open { background: var(--interactive-accent); color: var(--text-on-accent); }
+.bevia-home button.mod-cta.bevia-chat-open:hover, .bevia-navigator button.mod-cta.bevia-chat-open:hover, .bevia-chat button.mod-cta.bevia-chat-open:hover { background: var(--interactive-accent-hover); }
+.theme-dark .bevia-home button.mod-cta.bevia-chat-open, .theme-dark .bevia-navigator button.mod-cta.bevia-chat-open, .theme-dark .bevia-chat button.mod-cta.bevia-chat-open { color: var(--text-on-accent); }
+
+/* The World map view fills its pane edge to edge. */
+.workspace-leaf-content .view-content.bevia-world-map {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* The World map (written from src/world-map-source.ts WORLD_MAP_CSS on every build) */
+.bevia-wm { display: flex; flex-direction: column; height: 100%; min-height: 0; width: 100%; background: var(--background-primary, #fff); color: var(--text-normal, #222); font-family: var(--font-interface, system-ui, sans-serif); box-sizing: border-box; }
+.bevia-wm * { box-sizing: border-box; }
+.bevia-wm-bar { display: flex; flex-direction: column; gap: 8px; padding: 10px 16px 8px; border-bottom: 1px solid var(--background-modifier-border, rgba(128,128,128,0.25)); }
+.bevia-wm-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.bevia-wm button { font: inherit; font-size: 0.9em; cursor: pointer; border-radius: 6px; border: 1px solid var(--background-modifier-border, rgba(128,128,128,0.35)); background: var(--background-secondary, rgba(128,128,128,0.08)); color: inherit; padding: 5px 10px; height: auto; box-shadow: none; }
+.bevia-wm button:disabled { opacity: 0.45; cursor: default; }
+.bevia-wm button:focus-visible, .bevia-wm-canvas:focus-visible, .bevia-wm-search input:focus-visible { outline: 2px solid var(--interactive-accent, #6b5bd2); outline-offset: 1px; }
+.bevia-wm-chip { display: inline-flex; align-items: center; gap: 6px; }
+.bevia-wm .bevia-wm-chip.is-on { background: var(--interactive-accent, #6b5bd2); color: var(--text-on-accent, #fff); border-color: transparent; }
+.bevia-wm-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
+.bevia-wm-chip.is-on .bevia-wm-dot { box-shadow: 0 0 0 1.5px var(--text-on-accent, #fff); }
+.bevia-wm-n { opacity: 0.75; font-variant-numeric: tabular-nums; }
+.bevia-wm-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.bevia-wm-search { position: relative; flex: 1 1 200px; max-width: 360px; min-width: 0; }
+.bevia-wm-search input { width: 100%; font: inherit; font-size: 0.9em; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--background-modifier-border, rgba(128,128,128,0.35)); background: var(--background-primary, transparent); color: inherit; }
+.bevia-wm-results { display: none; position: absolute; left: 0; right: 0; top: 100%; z-index: 3; margin-top: 4px; background: var(--background-primary, #fff); border: 1px solid var(--background-modifier-border, rgba(128,128,128,0.35)); border-radius: 6px; max-height: 50vh; overflow-y: auto; }
+.bevia-wm .bevia-wm-hit { display: flex; gap: 8px; width: 100%; text-align: left; border: 0; border-radius: 0; background: transparent; padding: 7px 10px; overflow-wrap: anywhere; }
+.bevia-wm .bevia-wm-hit:hover { background: var(--background-modifier-hover, rgba(128,128,128,0.12)); }
+.bevia-wm-hit-kind { color: var(--text-muted, #777); flex: none; }
+.bevia-wm-none { padding: 8px 10px; color: var(--text-muted, #777); font-size: 0.9em; }
+.bevia-wm-zoom { display: inline-flex; gap: 4px; }
+.bevia-wm-info { font-size: 0.85em; color: var(--text-muted, #777); display: flex; flex-direction: column; gap: 2px; }
+.bevia-wm-info-ov { color: var(--text-normal, #222); }
+.bevia-wm-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; }
+.bevia-wm-canvas { display: block; cursor: grab; outline-offset: -2px; }
+.bevia-wm-canvas.is-dragging { cursor: grabbing; }
+.bevia-wm-tip { display: none; position: absolute; pointer-events: none; max-width: min(320px, calc(100% - 8px)); padding: 6px 9px; border-radius: 6px; font-size: 0.85em; line-height: 1.35; background: var(--background-secondary, #f4f4f4); color: var(--text-normal, #222); border: 1px solid var(--background-modifier-border, rgba(128,128,128,0.35)); box-shadow: 0 2px 8px rgba(0,0,0,0.18); overflow-wrap: anywhere; }
+.bevia-wm-tip-name { font-weight: 600; }
+.bevia-wm-tip-line { margin-top: 4px; }
+.bevia-wm-tip-kind { margin-top: 4px; color: var(--text-muted, #777); }
+@media (max-width: 600px) { .bevia-wm-bar { padding: 8px 16px 6px; gap: 6px; } .bevia-wm button { padding: 5px 8px; } }
+/* End of the World map */

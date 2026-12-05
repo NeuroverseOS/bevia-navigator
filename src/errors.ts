@@ -1,18 +1,11 @@
-// Bevia Navigator — shared error types + copy.
-//
-// BeviaApiError lives here (not api.ts) so the routing layer (local.ts)
-// can throw the same typed error every view already knows how to
-// render, without an api ↔ local import cycle. api.ts re-exports it,
-// so existing `import { BeviaApiError } from "./api"` sites keep working.
-
 export class BeviaApiError extends Error {
-  constructor(message: string, public status: number) {
-    super(message);
-    this.name = "BeviaApiError";
-  }
+    constructor(message: string, public status: number) {
+        super(message);
+        this.name = "BeviaApiError";
+    }
 }
-
-/** Shown when the local engine answers 401 — the pairing was revoked
- *  (the app was likely reinstalled). Nothing retries silently. */
-export const LOCAL_RECONNECT =
-  "Reconnect to Bevia — open Settings → Bevia Local and pair again with the port the Bevia app shows.";
+export const LOCAL_RECONNECT = "Reconnect to Bevia — open Settings → Bevia Local and pair again with the port the Bevia app shows.";
+export const LOCAL_ALLOW_ASK = "This vault is waiting to be let in. Press Allow next to it in the Bevia app (Settings › Keys) so you can ask here.";
+export const LOCAL_ALLOW_SEND = "This vault is waiting to be let in. Press Allow next to it in the Bevia app (Settings › Keys) so your notes reach your World.";
+export const LOCAL_NOT_ALLOWED_ASK = "The Bevia app on this computer knows this vault, but doesn't let it ask yet.";
+export const LOCAL_NOT_ALLOWED_SEND = "The Bevia app on this computer knows this vault, but doesn't let it send notes yet.";

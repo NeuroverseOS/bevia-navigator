@@ -1,333 +1,384 @@
-// Bevia Navigator — the place card (vault-local).
-//
-// "This note lives in Territory X, near Y" — answered entirely from the
-// materialized map already in the vault (the Bevia/ folder the engine
-// writes). ZERO network: the map IS the files the user owns, and this
-// panel reads them through Obsidian's metadata cache. It works even
-// when the engine is off — the last-written map still answers.
-//
-// Doctrine: the Navigator is a projection reader (CLAUDE.md §
-// Projection-layer architecture). The engine compiled the map and
-// materialized it as notes-with-wikilinks; this panel is a thin reader
-// of that projection. It never modifies notes, never writes files
-// (Navigators never materialize), and never re-derives what the map
-// already says — a note "lives in" a territory exactly when the
-// territory note links to it.
-//
-// Four honest states:
-//   1. No Bevia/ map in this vault yet   → the funnel (open Home).
-//   2. Open note IS a map note           → the place itself: neighbors
-//      + how much of the user's own writing it carries.
-//   3. Open user note referenced by map  → "where you are" + doors.
-//   4. Open user note not on the map yet → honest absence; the engine
-//      compiles on its own rhythm — never an apology, never a spinner.
-
-import { ItemView, TFile, WorkspaceLeaf } from "obsidian";
-import { GRAPH_RECIPES, applyGraphRecipe } from "./graph-recipes";
+import { STILL_READING_LINE, isBeviaCopy } from "./locked-notes";
+import { GRAPH_RECIPES, applyGraphRecipe, currentGraphRecipe } from "./graph-recipes";
+import { FileSystemAdapter, ItemView, TFile, WorkspaceLeaf } from "obsidian";
 import type BeviaNavigatorPlugin from "./main";
-
+import { COPYING_WORLD, worldMarkerPresent } from "./world-view";
 export const BEVIA_NAVIGATOR_VIEW_TYPE = "bevia-navigator-view";
-
-/** Where the materialized map lives (canonical root first, legacy root
- *  as fallback). Read-only from here, always. */
-const MAP_ROOTS = ["Bevia/", "Atlas/"];
-
-type MapKind = "territory" | "continent" | "worldview" | "landmark";
-
-const KIND_TAGS: Record<string, MapKind> = {
-  territory: "territory",
-  continent: "continent",
-  worldview: "worldview",
-  landmark: "landmark",
+const ROOT = "Bevia/";
+const SHOWN = 8;
+type Kind = "matter" | "territory" | "continent" | "worldview" | "source" | "person" | "place" | "thing";
+const KINDS: readonly Kind[] = ["matter", "territory", "continent", "worldview", "source", "person", "place", "thing"];
+const REGION_KINDS: readonly Kind[] = ["territory", "continent", "worldview"];
+const NAME_KINDS: readonly Kind[] = ["person", "place", "thing"];
+const LABEL: Record<Kind, [
+    string,
+    string
+]> = {
+    matter: ["understanding", "understandings"],
+    territory: ["territory", "territories"],
+    continent: ["continent", "continents"],
+    worldview: ["worldview", "worldviews"],
+    source: ["source", "sources"],
+    person: ["person", "people"],
+    place: ["place", "places"],
+    thing: ["thing", "things"],
 };
-
-const KIND_LABEL: Record<MapKind, string> = {
-  territory: "Territory",
-  continent: "Continent",
-  worldview: "Worldview",
-  landmark: "Landmark",
-};
-
-interface MapNote {
-  file: TFile;
-  kind: MapKind;
+const count = (n: number, k: Kind): string => `${n} ${LABEL[k][n === 1 ? 0 : 1]}`;
+interface WorldIndex {
+    kindOf: Map<string, Kind>;
+    byKind: Map<Kind, TFile[]>;
+    out: (path: string) => string[];
+    into: (path: string) => string[];
 }
-
+export const CHAT_BUTTON_LABEL = "Chat with your World";
+export const CHAT_BUTTON_TITLE = "Ask about your World or think something through with Coach. Starts from the note you have open.";
+export function renderChatButton(parent: HTMLElement, plugin: BeviaNavigatorPlugin, cta = true): HTMLButtonElement {
+    const b = parent.createEl("button", { cls: cta ? "mod-cta bevia-chat-open" : "bevia-chat-open", text: CHAT_BUTTON_LABEL, attr: { title: CHAT_BUTTON_TITLE } });
+    b.onclick = () => void plugin.activateAskView();
+    return b;
+}
+export function addChatAction(view: ItemView, plugin: BeviaNavigatorPlugin): void {
+    view.addAction("messages-square", CHAT_BUTTON_LABEL, () => void plugin.activateAskView());
+}
+export function renderGraphButtons(wrap: HTMLElement, plugin: BeviaNavigatorPlugin): void {
+    const world = wrap.createDiv({ cls: "bevia-nav-graph-row" });
+    renderChatButton(world, plugin);
+    const see = world.createEl("button", { text: "Open the map", attr: { title: "Every area of this World on one map, with what is moving lit on it." } });
+    see.onclick = () => void plugin.activateWorldMap();
+    const row = wrap.createDiv({ cls: "bevia-nav-graph-row" });
+    row.createEl("p", { cls: "bevia-nav-muted", text: "See the graph as" });
+    const buttons = new Map<string, HTMLButtonElement>();
+    const key = wrap.createDiv({ cls: "bevia-nav-legend" });
+    const countOf = (query: string): number => {
+        const files = plugin.app.vault.getMarkdownFiles();
+        const path = /^path:"([^"]+)"$/.exec(query)?.[1];
+        if (path)
+            return files.filter((f) => f.path.startsWith(`${path}/`) || f.path === `${path}.md` || f.path.startsWith(`${path} (part `)).length;
+        const tag = /^tag:#(\S+)$/.exec(query)?.[1];
+        if (!tag)
+            return 0;
+        return files.filter((f) => { const t: unknown = plugin.app.metadataCache.getFileCache(f)?.frontmatter?.tags; return Array.isArray(t) && t.includes(tag); }).length;
+    };
+    const drawKey = (recipeKey: string | null) => {
+        key.empty();
+        const r = GRAPH_RECIPES.find((x) => x.key === recipeKey);
+        if (!r?.legend)
+            return;
+        r.groups.forEach((g, i) => {
+            const label = r.legend?.[i];
+            if (!label)
+                return;
+            const n = countOf(g.query);
+            const line = key.createDiv({ cls: "bevia-nav-legend-row" });
+            const dot = line.createSpan({ cls: "bevia-nav-legend-dot" });
+            dot.style.background = `#${g.color.rgb.toString(16).padStart(6, "0")}`;
+            line.createSpan({ text: `${label} · ${n.toLocaleString()}` });
+            if (n === 0)
+                line.addClass("bevia-nav-muted");
+        });
+    };
+    const mark = (k: string | null) => { for (const [kk, b] of buttons)
+        b.toggleClass("is-active", kk === k); drawKey(k); };
+    for (const recipe of GRAPH_RECIPES) {
+        const b = row.createEl("button", { text: recipe.label, attr: { title: recipe.desc } });
+        buttons.set(recipe.key, b);
+        b.onclick = () => { mark(recipe.key); void applyGraphRecipe(plugin, recipe.key).then(() => plugin.graphViewShown(recipe.key)); };
+    }
+    void currentGraphRecipe(plugin).then(mark);
+    if (plugin.isStillReadingVault()) {
+        const line = wrap.createEl("p", { cls: "bevia-nav-muted bevia-nav-reading", text: STILL_READING_LINE });
+        wrap.prepend(line);
+        const held = [see, ...buttons.values()];
+        for (const b of held)
+            b.disabled = true;
+        const timer = window.setInterval(() => {
+            if (!wrap.isConnected) {
+                window.clearInterval(timer);
+                return;
+            }
+            if (plugin.isStillReadingVault())
+                return;
+            window.clearInterval(timer);
+            line.remove();
+            for (const b of held)
+                b.disabled = false;
+        }, 2000);
+    }
+}
 export class BeviaNavigatorView extends ItemView {
-  plugin: BeviaNavigatorPlugin;
-
-  constructor(leaf: WorkspaceLeaf, plugin: BeviaNavigatorPlugin) {
-    super(leaf);
-    this.plugin = plugin;
-  }
-
-  getViewType(): string {
-    return BEVIA_NAVIGATOR_VIEW_TYPE;
-  }
-
-  getDisplayText(): string {
-    return "Bevia Navigator";
-  }
-
-  getIcon(): string {
-    return "compass";
-  }
-
-  async onOpen(): Promise<void> {
-    await this.refresh();
-  }
-
-  async onClose(): Promise<void> {
-    // Nothing persistent to release.
-  }
-
-  /** Recompute for the active note. Called by main.ts on leaf change
-   *  (when auto-update is on) and by the refresh affordance. Cheap —
-   *  metadata cache only; the one disk touch is the open place's
-   *  summary line, via Obsidian's own read cache. */
-  async refresh(): Promise<void> {
-    const container = this.containerEl.children[1] ?? this.containerEl;
-    container.empty();
-    container.addClass("bevia-navigator");
-    const wrap = container.createDiv({ cls: "bevia-nav-wrap" }) as HTMLElement;
-
-    const map = this.mapNotes();
-    if (map.length === 0) {
-      this.renderNoMapYet(wrap);
-      return;
+    plugin: BeviaNavigatorPlugin;
+    constructor(leaf: WorkspaceLeaf, plugin: BeviaNavigatorPlugin) {
+        super(leaf);
+        this.plugin = plugin;
     }
-
-    const active = this.app.workspace.getActiveFile();
-    if (!active || active.extension !== "md") {
-      this.renderMapOverview(wrap, map);
-      return;
+    getViewType(): string {
+        return BEVIA_NAVIGATOR_VIEW_TYPE;
     }
-
-    const activeKind = this.kindOf(active);
-    if (activeKind) {
-      await this.renderMapPlace(wrap, active, activeKind, map);
-      return;
+    getDisplayText(): string {
+        return "What Bevia found";
     }
-
-    const homes = this.mapNotesLinkingTo(active, map);
-    if (homes.length > 0) {
-      this.renderWhereYouAre(wrap, active, homes);
-    } else {
-      this.renderNotOnMapYet(wrap, active);
+    getIcon(): string {
+        return "compass";
     }
-  }
-
-  /** Re-render without refetching — the data source is the metadata
-   *  cache, so a re-render IS a refresh. Kept as a named method because
-   *  settings (narration flip) calls it. */
-  rerenderFromCache(): void {
-    void this.refresh();
-  }
-
-  // ── Data (metadata cache only) ────────────────────────────────────
-
-  /** Every materialized map note in the vault, by kind tag. */
-  private mapNotes(): MapNote[] {
-    const out: MapNote[] = [];
-    for (const file of this.app.vault.getMarkdownFiles()) {
-      if (!MAP_ROOTS.some((r) => file.path.startsWith(r))) continue;
-      const kind = this.kindOf(file);
-      if (kind) out.push({ file, kind });
+    async onOpen(): Promise<void> {
+        addChatAction(this, this.plugin);
+        await this.refresh();
     }
-    return out;
-  }
-
-  /** A note's map kind, from the tags the materializer stamps
-   *  (#territory / #continent / #worldview / #landmark) — frontmatter
-   *  or inline. Null for user notes. */
-  private kindOf(file: TFile): MapKind | null {
-    if (!MAP_ROOTS.some((r) => file.path.startsWith(r))) return null;
-    const cache = this.app.metadataCache.getFileCache(file);
-    if (!cache) return null;
-    const tags: string[] = [];
-    for (const t of cache.tags ?? []) tags.push(t.tag);
-    const fmTags = cache.frontmatter?.tags as unknown;
-    if (typeof fmTags === "string") tags.push(...fmTags.split(/[,\s]+/));
-    else if (Array.isArray(fmTags)) tags.push(...fmTags.map(String));
-    for (const t of tags) {
-      const kind = KIND_TAGS[t.replace(/^#/, "").toLowerCase()];
-      if (kind) return kind;
+    async onClose(): Promise<void> { }
+    async refresh(): Promise<void> {
+        const container = (this.containerEl.children[1] ?? this.containerEl) as HTMLElement;
+        container.empty();
+        container.addClass("bevia-navigator");
+        const wrap = container.createDiv({ cls: "bevia-nav-wrap" }) as HTMLElement;
+        const world = this.index();
+        if (world.kindOf.size === 0)
+            return await this.renderNoWorldYet(wrap);
+        this.graphRow(wrap);
+        const active = this.app.workspace.getActiveFile();
+        if (!active || active.extension !== "md")
+            return this.renderOverview(wrap, world);
+        const kind = world.kindOf.get(active.path);
+        if (kind)
+            return this.renderWorldNote(wrap, active, kind, world);
+        if (active.path.startsWith(ROOT))
+            return this.renderOverview(wrap, world);
+        const sources = this.sourcesOf(active, world);
+        if (sources.length === 0)
+            return this.renderNothingYet(wrap, active);
+        await this.renderFound(wrap, active, sources, world);
     }
-    return null;
-  }
-
-  /** Map notes whose wikilinks point at `target` — the "where does this
-   *  note live?" read. The materializer writes territory → note links,
-   *  so reverse-reading resolvedLinks answers membership without any
-   *  network call or re-derivation. */
-  private mapNotesLinkingTo(target: TFile, map: MapNote[]): MapNote[] {
-    const resolved = this.app.metadataCache.resolvedLinks;
-    return map.filter((m) => (resolved[m.file.path] ?? {})[target.path] > 0);
-  }
-
-  /** Outgoing links from a map note, split into map neighbors and the
-   *  user's own notes (the evidence the place carries). */
-  private linksFrom(
-    file: TFile,
-    map: MapNote[],
-  ): { neighbors: MapNote[]; carried: string[] } {
-    const resolved = this.app.metadataCache.resolvedLinks[file.path] ?? {};
-    const byPath = new Map(map.map((m) => [m.file.path, m] as const));
-    const neighbors: MapNote[] = [];
-    const carried: string[] = [];
-    for (const targetPath of Object.keys(resolved)) {
-      if (targetPath === file.path) continue;
-      const m = byPath.get(targetPath);
-      if (m) neighbors.push(m);
-      else if (!MAP_ROOTS.some((r) => targetPath.startsWith(r))) carried.push(targetPath);
+    rerenderFromCache(): void {
+        void this.refresh();
     }
-    return { neighbors, carried };
-  }
-
-  /** First real paragraph of a note — its summary line on the card.
-   *  Skips frontmatter, headings, and blank lines. */
-  private async summaryOf(file: TFile): Promise<string | null> {
-    try {
-      const raw = await this.app.vault.cachedRead(file);
-      const body = raw.replace(/^---\n[\s\S]*?\n---\n/, "");
-      for (const line of body.split("\n")) {
-        const t = line.trim();
-        if (!t || t.startsWith("#") || t.startsWith("---")) continue;
-        const clean = t
-          .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
-          .replace(/\[\[([^\]]+)\]\]/g, "$1")
-          .replace(/[*_`]/g, "");
-        if (clean.length > 0) return clean.length > 220 ? `${clean.slice(0, 217)}…` : clean;
-      }
-      return null;
-    } catch {
-      return null;
-    }
-  }
-
-  // ── Render states ─────────────────────────────────────────────────
-
-  private eyebrow(parent: HTMLElement, label: string): void {
-    parent.createEl("div", { cls: "bevia-eyebrow", text: label });
-  }
-
-  private renderNoMapYet(wrap: HTMLElement): void {
-    this.eyebrow(wrap, "BEVIA");
-    wrap.createEl("h3", { text: "Your map hasn't arrived in this vault yet" });
-    wrap.createEl("p", {
-      cls: "bevia-nav-muted",
-      text:
-        "When the Bevia app on this computer has read this vault, a Bevia/ folder appears " +
-        "here — territory notes about your ideas, linked to the notes they grew from. " +
-        "This panel then shows where the note you're reading sits.",
-    });
-    const btn = wrap.createEl("button", { text: "Open Bevia Home", cls: "mod-cta" });
-    btn.onclick = () => void this.plugin.activateHomeView();
-  }
-
-  private renderMapOverview(wrap: HTMLElement, map: MapNote[]): void {
-    this.eyebrow(wrap, "YOUR MAP");
-    const counts: Partial<Record<MapKind, number>> = {};
-    for (const m of map) counts[m.kind] = (counts[m.kind] ?? 0) + 1;
-    wrap.createEl("h3", { text: "The map in this vault" });
-    const parts: string[] = [];
-    for (const kind of ["worldview", "continent", "territory", "landmark"] as MapKind[]) {
-      const n = counts[kind];
-      if (n) parts.push(`${n} ${KIND_LABEL[kind].toLowerCase()}${n === 1 ? "" : "s"}`);
-    }
-    wrap.createEl("p", {
-      cls: "bevia-nav-muted",
-      text: `${parts.join(" · ")}. Open any note and this panel shows where it sits.`,
-    });
-    const structure = GRAPH_RECIPES.find((r) => r.key === "structure");
-    if (structure) {
-      const btn = wrap.createEl("button", { text: "See the shape (graph view)" });
-      btn.onclick = () => void applyGraphRecipe(this.plugin, structure.key);
-    }
-  }
-
-  private async renderMapPlace(
-    wrap: HTMLElement,
-    file: TFile,
-    kind: MapKind,
-    map: MapNote[],
-  ): Promise<void> {
-    this.eyebrow(wrap, KIND_LABEL[kind].toUpperCase());
-    wrap.createEl("h3", { text: file.basename });
-
-    const summary = await this.summaryOf(file);
-    if (summary) wrap.createEl("p", { text: summary });
-
-    const { neighbors, carried } = this.linksFrom(file, map);
-    const technical = this.plugin.settings.narration === "technical";
-    if (carried.length > 0) {
-      wrap.createEl("p", {
-        cls: "bevia-nav-muted",
-        text: technical
-          ? `carries ${carried.length} vault note(s) as evidence links`
-          : carried.length === 1
-            ? "One of your notes lives here."
-            : `${carried.length} of your notes live here.`,
-      });
-    }
-
-    if (neighbors.length > 0) {
-      wrap.createEl("h4", { text: "Connected on your map" });
-      const list = wrap.createEl("ul", { cls: "bevia-nav-list" });
-      for (const n of neighbors.slice(0, 8)) {
-        const li = list.createEl("li");
-        const a = li.createEl("a", { text: n.file.basename, href: "#" });
-        a.onclick = (e) => {
-          e.preventDefault();
-          void this.app.workspace.getLeaf(false).openFile(n.file);
+    private index(): WorldIndex {
+        const kindOf = new Map<string, Kind>();
+        const byKind = new Map<Kind, TFile[]>();
+        for (const file of this.app.vault.getMarkdownFiles()) {
+            if (!file.path.startsWith(ROOT) || isBeviaCopy(file.path))
+                continue;
+            const t: unknown = this.app.metadataCache.getFileCache(file)?.frontmatter?.type;
+            if (typeof t !== "string" || !(KINDS as readonly string[]).includes(t))
+                continue;
+            kindOf.set(file.path, t as Kind);
+            const list = byKind.get(t as Kind) ?? [];
+            list.push(file);
+            byKind.set(t as Kind, list);
+        }
+        const resolved = this.app.metadataCache.resolvedLinks;
+        const inbound = new Map<string, string[]>();
+        for (const from of kindOf.keys()) {
+            for (const to of Object.keys(resolved[from] ?? {})) {
+                if (to === from || !kindOf.has(to))
+                    continue;
+                const list = inbound.get(to) ?? [];
+                list.push(from);
+                inbound.set(to, list);
+            }
+        }
+        return {
+            kindOf,
+            byKind,
+            out: (p) => Object.keys(resolved[p] ?? {}).filter((to) => to !== p && kindOf.has(to)),
+            into: (p) => inbound.get(p) ?? [],
         };
-        li.createSpan({ cls: "bevia-nav-kind", text: ` — ${KIND_LABEL[n.kind].toLowerCase()}` });
-      }
     }
-
-    const ask = wrap.createEl("button", { text: "Ask about this", cls: "mod-cta" });
-    ask.onclick = () =>
-      void this.plugin.askBevia(`What does my map say about "${file.basename}"?`);
-  }
-
-  private renderWhereYouAre(wrap: HTMLElement, file: TFile, homes: MapNote[]): void {
-    this.eyebrow(wrap, "WHERE YOU ARE");
-    const primary = homes.find((h) => h.kind === "territory") ?? homes[0];
-    wrap.createEl("h3", { text: `This note lives in ${primary.file.basename}` });
-    if (homes.length > 1) {
-      const others = homes.filter((h) => h !== primary).slice(0, 3);
-      wrap.createEl("p", {
-        cls: "bevia-nav-muted",
-        text:
-          this.plugin.settings.narration === "technical"
-            ? `linked from ${homes.length} map notes`
-            : `It also touches ${others.map((h) => h.file.basename).join(", ")}.`,
-      });
+    private sourcesOf(file: TFile, world: WorldIndex): TFile[] {
+        const adapter = this.app.vault.adapter;
+        const abs = adapter instanceof FileSystemAdapter ? `${adapter.getBasePath()}/${file.path}` : null;
+        return (world.byKind.get("source") ?? []).filter((s) => {
+            const a: unknown = this.app.metadataCache.getFileCache(s)?.frontmatter?.address;
+            if (typeof a !== "string")
+                return false;
+            return a === file.path || a === abs || (a.startsWith("vault:") && a.endsWith(`:${file.path}`));
+        });
     }
-    const open = wrap.createEl("button", {
-      text: `Open ${KIND_LABEL[primary.kind].toLowerCase()}`,
-      cls: "mod-cta",
-    });
-    open.onclick = () => void this.app.workspace.getLeaf(false).openFile(primary.file);
-
-    const ask = wrap.createEl("button", { text: "Ask about this" });
-    ask.onclick = () =>
-      void this.plugin.askBevia(
-        `What does my map say about "${primary.file.basename}" and "${file.basename}"?`,
-      );
-  }
-
-  private renderNotOnMapYet(wrap: HTMLElement, file: TFile): void {
-    this.eyebrow(wrap, "BEVIA");
-    wrap.createEl("h3", { text: "Not on your map yet" });
-    wrap.createEl("p", {
-      cls: "bevia-nav-muted",
-      text:
-        `Your map doesn't reference "${file.basename}" yet. The engine reads and compiles ` +
-        "on its own rhythm — new writing takes a little while to find its place. If this " +
-        "vault isn't being read yet, send it from Bevia Home.",
-    });
-    const btn = wrap.createEl("button", { text: "Open Bevia Home" });
-    btn.onclick = () => void this.plugin.activateHomeView();
-  }
+    private ofKind(paths: Iterable<string>, kinds: readonly Kind[], world: WorldIndex): string[] {
+        const seen = new Set<string>();
+        for (const p of paths)
+            if (kinds.includes(world.kindOf.get(p) as Kind))
+                seen.add(p);
+        return [...seen];
+    }
+    private titleOf(path: string): string {
+        const f = this.app.vault.getAbstractFileByPath(path);
+        if (!(f instanceof TFile))
+            return path;
+        const cache = this.app.metadataCache.getFileCache(f);
+        const label: unknown = cache?.frontmatter?.label;
+        if (typeof label === "string" && label.trim())
+            return label.trim();
+        const h = cache?.headings?.find((x) => x.level === 1)?.heading;
+        return h?.trim() || f.basename;
+    }
+    private async statedCount(path: string): Promise<number | null> {
+        const f = this.app.vault.getAbstractFileByPath(path);
+        if (!(f instanceof TFile))
+            return null;
+        try {
+            const m = (await this.app.vault.cachedRead(f)).match(/^(\d+) understandings? /m);
+            return m ? Number(m[1]) : null;
+        }
+        catch {
+            return null;
+        }
+    }
+    private eyebrow(parent: HTMLElement, label: string): void {
+        parent.createDiv({ cls: "bevia-label", text: label });
+    }
+    private list(parent: HTMLElement, heading: string, paths: string[], world: WorldIndex, total?: number): void {
+        if (paths.length === 0)
+            return;
+        parent.createEl("h4", { text: heading });
+        const ul = parent.createEl("ul", { cls: "bevia-nav-list" });
+        for (const p of paths.slice(0, SHOWN)) {
+            const li = ul.createEl("li");
+            const a = li.createEl("a", { text: this.titleOf(p), href: "#" });
+            a.onclick = (e) => {
+                e.preventDefault();
+                void this.app.workspace.openLinkText(p, "", false);
+            };
+            const k = world.kindOf.get(p);
+            if (k && k !== "matter")
+                li.createSpan({ cls: "bevia-nav-kind", text: ` — ${LABEL[k][0]}` });
+        }
+        const all = Math.max(total ?? 0, paths.length);
+        if (all > SHOWN)
+            ul.createEl("li", { cls: "bevia-nav-muted", text: `…and ${all - SHOWN} more` });
+    }
+    private lines(parent: HTMLElement, heading: string, items: string[], total: number): void {
+        if (items.length === 0)
+            return;
+        parent.createEl("h4", { text: heading });
+        const ul = parent.createEl("ul", { cls: "bevia-nav-list" });
+        for (const t of items.slice(0, SHOWN))
+            ul.createEl("li", { text: t });
+        const all = Math.max(total, items.length);
+        if (all > SHOWN)
+            ul.createEl("li", { cls: "bevia-nav-muted", text: `…and ${all - SHOWN} more` });
+    }
+    private async linesOf(path: string): Promise<string[]> {
+        const f = this.app.vault.getAbstractFileByPath(path);
+        if (!(f instanceof TFile))
+            return [];
+        try {
+            const body = (await this.app.vault.cachedRead(f)).replace(/^---\n[\s\S]*?\n---\n/, "");
+            return body
+                .split("\n")
+                .filter((l) => l.startsWith("- ") && !l.startsWith("- …"))
+                .map((l) => l.slice(2).replace(/\[\[[^\]|]+\|([^\]]+)\]\]/g, "$1").replace(/\[\[([^\]]+)\]\]/g, "$1").trim());
+        }
+        catch {
+            return [];
+        }
+    }
+    private axis(parent: HTMLElement, label: string, value: unknown): void {
+        const vals = (Array.isArray(value) ? value : [value]).map(String).filter((v) => v && v !== "unestablished" && v !== "undefined");
+        if (vals.length === 0)
+            return;
+        const p = parent.createEl("p", { cls: "bevia-nav-muted" });
+        p.createEl("b", { text: `${label}: ` });
+        p.appendText(vals.slice(0, 3).join(" · ") + (vals.length > 3 ? ` · +${vals.length - 3}` : ""));
+    }
+    private askButton(parent: HTMLElement, question: string, cta = true): void {
+        const b = parent.createEl("button", { text: "Ask about this", cls: cta ? "mod-cta" : "" });
+        b.onclick = () => void this.plugin.askBevia(question);
+    }
+    private async renderNoWorldYet(wrap: HTMLElement): Promise<void> {
+        this.eyebrow(wrap, "Bevia");
+        renderChatButton(wrap.createDiv({ cls: "bevia-nav-graph-row" }), this.plugin);
+        if (await worldMarkerPresent(this.plugin)) {
+            wrap.createEl("h3", { text: "Copying your World" });
+            wrap.createEl("p", { cls: "bevia-nav-muted", text: COPYING_WORLD });
+            return;
+        }
+        wrap.createEl("h3", { text: "Your World isn't in this vault yet" });
+        wrap.createEl("p", {
+            cls: "bevia-nav-muted",
+            text: "When the Bevia app on this computer writes your World here, a Bevia/ folder appears: what was understood, " +
+                "who and what it names, and where it came from. Then this panel shows what Bevia found in the note you're reading.",
+        });
+        const btn = wrap.createEl("button", { text: "Open Bevia Home", cls: "mod-cta" });
+        btn.onclick = () => void this.plugin.activateHomeView();
+    }
+    private renderOverview(wrap: HTMLElement, world: WorldIndex): void {
+        this.eyebrow(wrap, "Your World");
+        wrap.createEl("h3", { text: "In this vault" });
+        const parts = KINDS.map((k) => [k, world.byKind.get(k)?.length ?? 0] as const)
+            .filter(([, n]) => n > 0)
+            .map(([k, n]) => count(n, k));
+        wrap.createEl("p", { cls: "bevia-nav-muted", text: parts.join(" · ") });
+        wrap.createEl("p", { cls: "bevia-nav-muted", text: "Open any note to see what Bevia found in it." });
+    }
+    private graphRow(wrap: HTMLElement): void {
+        renderGraphButtons(wrap, this.plugin);
+    }
+    private async renderFound(wrap: HTMLElement, file: TFile, sources: TFile[], world: WorldIndex): Promise<void> {
+        this.eyebrow(wrap, "What Bevia found");
+        const matter = this.ofKind(sources.flatMap((s) => world.out(s.path)), ["matter"], world);
+        let total = matter.length;
+        for (const s of sources)
+            total = Math.max(total, (await this.statedCount(s.path)) ?? 0);
+        wrap.createEl("h3", { text: total === 0 ? "Read — nothing found to keep yet" : `${count(total, "matter")} in this note` });
+        if (matter.length > 0)
+            this.list(wrap, "Understood", matter, world, total);
+        else
+            this.lines(wrap, "Understood", (await Promise.all(sources.map((s) => this.linesOf(s.path)))).flat(), total);
+        const holders = [...matter.flatMap((m) => world.into(m)), ...sources.flatMap((s) => world.into(s.path))];
+        this.list(wrap, "Names", this.ofKind(holders, NAME_KINDS, world), world);
+        const regions = this.ofKind([...matter.flatMap((m) => world.out(m)), ...holders], REGION_KINDS, world);
+        this.list(wrap, "Sits in", regions, world);
+        this.askButton(wrap, `What does my World say about "${file.basename}"?`);
+    }
+    private renderNothingYet(wrap: HTMLElement, file: TFile): void {
+        this.eyebrow(wrap, "Bevia");
+        wrap.createEl("h3", { text: "Nothing found in this note yet" });
+        wrap.createEl("p", {
+            cls: "bevia-nav-muted",
+            text: `Either "${file.basename}" hasn't been read yet, or it was read and Bevia found nothing in it to keep. ` +
+                "To have Bevia read your notes, open Bevia Home and press Read this vault.",
+        });
+    }
+    private async renderWorldNote(wrap: HTMLElement, file: TFile, kind: Kind, world: WorldIndex): Promise<void> {
+        this.eyebrow(wrap, LABEL[kind][0][0].toUpperCase() + LABEL[kind][0].slice(1));
+        const fm = this.app.metadataCache.getFileCache(file)?.frontmatter ?? {};
+        const title = this.titleOf(file.path);
+        wrap.createEl("h3", { text: title });
+        if (kind === "matter") {
+            this.axis(wrap, "Who", fm.who);
+            this.axis(wrap, "When", fm.when);
+            this.axis(wrap, "Where", fm.where);
+            const into = world.into(file.path);
+            this.list(wrap, "From", this.ofKind(into, ["source"], world), world);
+            this.list(wrap, "Names", this.ofKind(into, NAME_KINDS, world), world);
+            this.list(wrap, "Sits in", this.ofKind(world.out(file.path), REGION_KINDS, world), world);
+            this.askButton(wrap, `Tell me more about: ${title}`);
+            return;
+        }
+        if (REGION_KINDS.includes(kind)) {
+            const out = world.out(file.path);
+            const into = world.into(file.path);
+            const members = this.ofKind(out, ["matter"], world);
+            const held = Array.isArray(fm.members) && kind === "territory" ? fm.members.length : members.length;
+            if (held > 0)
+                wrap.createEl("p", { cls: "bevia-nav-muted", text: `Holds ${count(held, "matter")}${members.length === 0 ? ", listed in this note" : ""}.` });
+            this.list(wrap, "Part of", this.ofKind(into, REGION_KINDS, world), world);
+            this.list(wrap, "Contains", this.ofKind(out, REGION_KINDS, world), world);
+            this.list(wrap, "Understood here", members, world);
+            this.askButton(wrap, `What does my World say about "${title}"?`);
+            return;
+        }
+        if (kind === "source")
+            this.axis(wrap, "Address", fm.address);
+        if (Array.isArray(fm.aliases))
+            this.axis(wrap, "Also called", fm.aliases);
+        const matter = this.ofKind(world.out(file.path), ["matter"], world);
+        const total = (await this.statedCount(file.path)) ?? matter.length;
+        if (matter.length > 0)
+            this.list(wrap, kind === "source" ? "Understood from it" : "Named in", matter, world, total);
+        else if (total > 0)
+            wrap.createEl("p", { cls: "bevia-nav-muted", text: `${count(total, "matter")}, listed in this note.` });
+        if (kind === "source")
+            this.list(wrap, "Sits in", this.ofKind(world.into(file.path), REGION_KINDS, world), world);
+        this.askButton(wrap, `What does my World say about "${title}"?`);
+    }
 }
