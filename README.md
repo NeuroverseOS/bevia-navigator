@@ -2,11 +2,15 @@
 
 Your vault, connected for you.
 
-Bevia reads your notes and your AI chats, finds how they connect (what
-agrees, what changed, what builds on what) and writes it beside your
-vault as linked notes, each one showing where it came from, who said it
-and when. Your notes stay exactly as you wrote them; Bevia builds the
-map beside them. It runs on your computer, with any AI.
+Bevia reads your notes and finds how they connect: what agrees, what
+changed, what builds on what. It writes those connections into your vault
+as linked notes, each one showing where it came from, who said it and
+when. Your notes stay exactly as you wrote them; Bevia builds the map
+beside them, and keeps it current as you write.
+
+Then use it as private AI memory: chat with your vault in Obsidian's
+sidebar, or let your AI apps ask it, with every answer citing your own
+notes. It runs on your computer, with any AI.
 
 **Everything stays on your computer.** We never see your notes or anything
 Bevia reads. Only the AI you choose sees it.
