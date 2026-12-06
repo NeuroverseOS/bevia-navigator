@@ -173,7 +173,7 @@ export default class BeviaNavigatorPlugin extends Plugin {
             await this.activateView();
         });
         this.addCommand({
-            id: "open-bevia-navigator",
+            id: "open-side-panel",
             name: "Open the side panel",
             callback: async () => {
                 await this.activateView();

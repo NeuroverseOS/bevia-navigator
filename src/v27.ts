@@ -62,9 +62,9 @@ export function mono(parent: HTMLElement, textStr: string, opts: {
         cls.push("bv-block");
     const span = parent.createSpan({ cls: cls.join(" "), text: textStr });
     span.setCssProps({
-        "font-size": `${opts.size ?? 10.5}px`,
-        "letter-spacing": `${opts.track ?? 0.14}em`,
-        ...(opts.color ? { color: opts.color } : {}),
+        "--bv-mono-size": `${opts.size ?? 10.5}px`,
+        "--bv-mono-track": `${opts.track ?? 0.14}em`,
+        ...(opts.color ? { "--bv-mono-color": opts.color } : {}),
     });
     return span;
 }
@@ -77,10 +77,10 @@ export function serif(parent: HTMLElement, textStr: string, opts: {
 } = {}): HTMLElement {
     const div = parent.createDiv({ cls: opts.italic ? "bv-serif bv-italic" : "bv-serif", text: textStr });
     div.setCssProps({
-        "font-size": `${opts.size ?? 17}px`,
-        "line-height": String(opts.lh ?? 1.32),
-        ...(opts.weight ? { "font-weight": String(opts.weight) } : {}),
-        ...(opts.color ? { color: opts.color } : {}),
+        "--bv-serif-size": `${opts.size ?? 17}px`,
+        "--bv-serif-lh": String(opts.lh ?? 1.32),
+        ...(opts.weight ? { "--bv-serif-weight": String(opts.weight) } : {}),
+        ...(opts.color ? { "--bv-serif-color": opts.color } : {}),
     });
     return div;
 }
@@ -92,10 +92,10 @@ export function text(parent: HTMLElement, textStr: string, opts: {
 } = {}): HTMLElement {
     const div = parent.createDiv({ cls: "bv-text", text: textStr });
     div.setCssProps({
-        "font-size": `${opts.size ?? 12.5}px`,
-        "line-height": String(opts.lh ?? 1.45),
-        ...(opts.color ? { color: opts.color } : {}),
-        ...(opts.maxWidth ? { "max-width": `${opts.maxWidth}px` } : {}),
+        "--bv-text-size": `${opts.size ?? 12.5}px`,
+        "--bv-text-lh": String(opts.lh ?? 1.45),
+        ...(opts.color ? { "--bv-text-color": opts.color } : {}),
+        ...(opts.maxWidth ? { "--bv-text-max-width": `${opts.maxWidth}px` } : {}),
     });
     return div;
 }
