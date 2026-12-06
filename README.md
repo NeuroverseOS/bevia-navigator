@@ -109,7 +109,7 @@ Please read before installing:
   value into its own folder, and the vault can then send notes and ask
   questions (never read your whole World). A code is needed only when
   pairing across your own Wi-Fi. Remove the connection any time in the
-  Bevia app under Settings → Keys.
+  Bevia app under Settings → Out of Bevia → Keys.
 - **Payment.** There is none. The plugin is free and the Bevia app is
   free to use; no trial, no licence key, no per-source limit, and nothing
   is sold inside this plugin.
