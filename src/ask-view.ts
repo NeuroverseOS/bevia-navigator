@@ -621,8 +621,24 @@ export class BeviaChatView extends ItemView {
             for (const it of items)
                 this.sourcedItem(ul.createEl("li"), it, notes);
         };
+        group("In your World near this (Bevia doesn't judge whether these back it up)", r.related);
+        if (r.disagreements.length > 0) {
+            const wrap = box.createDiv({ cls: "bevia-chat-where" });
+            this.label(wrap, "Disagreements your World already holds");
+            const ul = wrap.createEl("ul");
+            for (const d of r.disagreements) {
+                const li = ul.createEl("li");
+                this.sourcedItem(li.createDiv(), d.a, notes);
+                this.sourcedItem(li.createDiv(), d.b, notes);
+                if (d.why)
+                    li.createDiv({ cls: "bevia-chat-muted bevia-chat-small", text: d.why });
+            }
+        }
         group("What backs it up", r.supports);
         group("What pushes back", r.pushesBack);
+        if (r.related.length === 0 && r.disagreements.length === 0 && r.supports.length === 0 && r.pushesBack.length === 0 && r.gaps.length === 0 && !r.note) {
+            box.createEl("p", { cls: "bevia-chat-muted", text: "Bevia found nothing in your World on this. A search can miss things; try saying it another way." });
+        }
         if (r.gaps.length > 0 || r.note) {
             const wrap = box.createDiv({ cls: "bevia-chat-where" });
             this.label(wrap, "What your World says nothing about");

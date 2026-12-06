@@ -242,6 +242,12 @@ export interface SourcedItem {
 }
 export type CheckReply = {
     kind: "check";
+    related: SourcedItem[];
+    disagreements: Array<{
+        a: SourcedItem;
+        b: SourcedItem;
+        why: string | null;
+    }>;
     supports: SourcedItem[];
     pushesBack: SourcedItem[];
     gaps: string[];
@@ -261,6 +267,26 @@ function itemsOf(v: unknown): SourcedItem[] {
         date: typeof x.date === "string" && x.date.trim() ? x.date.trim() : null,
     }));
 }
+function disagreementsOf(v: unknown): Array<{
+    a: SourcedItem;
+    b: SourcedItem;
+    why: string | null;
+}> {
+    if (!Array.isArray(v))
+        return [];
+    const out: Array<{
+        a: SourcedItem;
+        b: SourcedItem;
+        why: string | null;
+    }> = [];
+    for (const d of v as Array<Record<string, unknown>>) {
+        const ends = itemsOf(d?.between);
+        if (ends.length !== 2)
+            continue;
+        out.push({ a: ends[0], b: ends[1], why: typeof d.why === "string" && d.why.trim() ? d.why.trim() : null });
+    }
+    return out;
+}
 export function checkReplyOf(rpc: unknown): CheckReply {
     const out = classify(rpc);
     if (out.kind === "unknown_tool")
@@ -274,6 +300,8 @@ export function checkReplyOf(rpc: unknown): CheckReply {
     };
     return {
         kind: "check",
+        related: itemsOf(p.related),
+        disagreements: disagreementsOf(p.recorded_disagreements),
         supports: itemsOf(p.supports),
         pushesBack: itemsOf(p.pushes_back),
         gaps: stringsOf(nothing.gaps),

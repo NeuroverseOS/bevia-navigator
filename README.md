@@ -162,6 +162,7 @@ files already in the vault through Obsidian's metadata cache.
 
 ## Changes
 
+- **0.8.30** — "Check the selected text" shows what your World holds near the sentence, and any disagreements your World already holds, each with its source. (It had been looking for groups the Bevia app no longer sends, so it showed nothing.)
 - **0.8.29** — Fixes from Obsidian's automated review: needs Obsidian 1.7.2 or later; panel text sizes come from the stylesheet; the side panel command's id no longer repeats the plugin's id (rebind its hotkey if you set one).
 - **0.8.28** — Ready for Obsidian's community store: the World map is now built into the plugin like the rest of its code, and its styles load from styles.css; graph views use your vault's own settings folder; the side panel command is "Open the side panel"; small fixes for pop-out windows.
 - **0.8.27** — Bevia Home is three steps for someone who starts in
