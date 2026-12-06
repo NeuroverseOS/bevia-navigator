@@ -3,7 +3,7 @@
   "name": "Bevia Navigator",
   "version": "0.8.28",
   "minAppVersion": "1.5.0",
-  "description": "Connects your notes for you: what agrees, what changed and where each idea came from, written as links in your vault. Then use it as private AI memory. Needs the free Bevia app. Everything stays on your computer; only the AI you choose sees it.",
+  "description": "Connects your notes for you: what agrees, what changed and where each idea came from, as links in your vault. Then use it as private AI memory. Needs the free Bevia app. Stays on your computer.",
   "author": "Bevia",
   "authorUrl": "https://bevia.co",
   "isDesktopOnly": true
