@@ -43,8 +43,6 @@ export function addChatAction(view: ItemView, plugin: BeviaNavigatorPlugin): voi
 export function renderGraphButtons(wrap: HTMLElement, plugin: BeviaNavigatorPlugin): void {
     const world = wrap.createDiv({ cls: "bevia-nav-graph-row" });
     renderChatButton(world, plugin);
-    const see = world.createEl("button", { text: "Open the map", attr: { title: "Every area of this World on one map, with what is moving lit on it." } });
-    see.onclick = () => void plugin.activateWorldMap();
     const row = wrap.createDiv({ cls: "bevia-nav-graph-row" });
     row.createEl("p", { cls: "bevia-nav-muted", text: "See the graph as" });
     const buttons = new Map<string, HTMLButtonElement>();
@@ -88,7 +86,7 @@ export function renderGraphButtons(wrap: HTMLElement, plugin: BeviaNavigatorPlug
     if (plugin.isStillReadingVault()) {
         const line = wrap.createEl("p", { cls: "bevia-nav-muted bevia-nav-reading", text: STILL_READING_LINE });
         wrap.prepend(line);
-        const held = [see, ...buttons.values()];
+        const held = [...buttons.values()];
         for (const b of held)
             b.disabled = true;
         const timer = window.setInterval(() => {

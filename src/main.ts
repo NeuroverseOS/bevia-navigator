@@ -1,5 +1,4 @@
 import { BEVIA_WORLD_VIEW_TYPE, BeviaWorldView, showInGraph } from "./world-view";
-import { BEVIA_WORLD_MAP_VIEW_TYPE, BeviaWorldMapView } from "./world-map-view";
 import { FileSystemAdapter, MarkdownView, Notice, Platform, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { LOCKED_LINE, READING_BURST, isLockedNote, stillReading } from "./locked-notes";
 import { setChatPlace } from "./chat-client";
@@ -10,6 +9,7 @@ import { BEVIA_ASK_VIEW_TYPE, BeviaChatView, } from "./ask-view";
 import { GRAPH_RECIPES, applyGraphRecipe } from "./graph-recipes";
 import { autoPairWithLocalEngine, checkLocalLink, requestVaultRead, setLocalRouting, setOwnVaultAllow, type OwnVaultClaim, type VaultReadOutcome } from "./local";
 import { engineAnswers, findRunningBevia, vaultWorld } from "./discover";
+import { NOTEBOOKLM_FOLDER, notebookFile, notebookFileName, pagesUnder } from "./notebooklm";
 import { BeviaNavigatorSettingTab, DEFAULT_SETTINGS, type BeviaNavigatorSettings, } from "./settings";
 const FRONT_PAGE = "Bevia/Your World.md";
 export default class BeviaNavigatorPlugin extends Plugin {
@@ -65,8 +65,6 @@ export default class BeviaNavigatorPlugin extends Plugin {
         this.registerView(BEVIA_WORLD_VIEW_TYPE, (leaf) => new BeviaWorldView(leaf, this));
         this.addRibbonIcon("globe", "Your World", async () => { await this.openSidebarView(BEVIA_WORLD_VIEW_TYPE); });
         this.addCommand({ id: "bevia-your-world", name: "Your World (levels and their graphs)", callback: async () => { await this.openSidebarView(BEVIA_WORLD_VIEW_TYPE); } });
-        this.registerView(BEVIA_WORLD_MAP_VIEW_TYPE, (leaf) => new BeviaWorldMapView(leaf, this));
-        this.addCommand({ id: "bevia-see-your-world", name: "Open the map (with what is moving)", callback: async () => { await this.activateWorldMap(); } });
         this.registerMarkdownCodeBlockProcessor(BUTTONS_BLOCK, (_source, el) => { renderGraphButtons(el, this); });
         this.addCommand({
             id: "bevia-show-in-graph",
@@ -84,7 +82,21 @@ export default class BeviaNavigatorPlugin extends Plugin {
             if (!(file instanceof TFile) || file.extension !== "md")
                 return;
             menu.addItem((i) => i.setTitle("Show in the graph").setIcon("git-fork").onClick(() => void showInGraph(this, file.path)));
+            if (file.path.startsWith("Bevia/"))
+                menu.addItem((i) => i.setTitle("Make a NotebookLM file").setIcon("file-output").onClick(() => void this.makeNotebookLMFile(file)));
         }));
+        this.addCommand({
+            id: "bevia-notebooklm-file",
+            name: "Make a NotebookLM file from this page",
+            checkCallback: (checking) => {
+                const file = this.app.workspace.getActiveFile();
+                if (!file || file.extension !== "md" || !file.path.startsWith("Bevia/"))
+                    return false;
+                if (!checking)
+                    void this.makeNotebookLMFile(file);
+                return true;
+            },
+        });
         if (!this.settings.worldTreeShown) {
             this.app.workspace.onLayoutReady(async () => {
                 await this.openSidebarView(BEVIA_WORLD_VIEW_TYPE);
@@ -341,6 +353,50 @@ export default class BeviaNavigatorPlugin extends Plugin {
             console.warn("[Bevia] could not restore new-note location:", e);
         }
     }
+    async makeNotebookLMFile(file: TFile): Promise<void> {
+        const { vault, metadataCache } = this.app;
+        const linksOf = (path: string): string[] => {
+            const links = metadataCache.getCache(path)?.links ?? [];
+            return links.map((l) => metadataCache.getFirstLinkpathDest(l.link, path)?.path).filter((p): p is string => !!p);
+        };
+        const paths = pagesUnder(file.path, linksOf);
+        const pages: Array<{
+            title: string;
+            markdown: string;
+        }> = [];
+        for (const p of paths) {
+            const f = vault.getAbstractFileByPath(p);
+            if (f instanceof TFile)
+                pages.push({ title: f.basename, markdown: await vault.cachedRead(f) });
+        }
+        const world = vault.getName().replace(/^Bevia Vault\s*[—-]\s*/, "") || null;
+        const text = notebookFile({ title: file.basename, world, madeOn: new Date().toISOString().slice(0, 10), pages });
+        const out = `${NOTEBOOKLM_FOLDER}/${notebookFileName(file.basename)}`;
+        let made: TFile;
+        try {
+            if (!vault.getAbstractFileByPath(NOTEBOOKLM_FOLDER))
+                await vault.createFolder(NOTEBOOKLM_FOLDER);
+            const was = vault.getAbstractFileByPath(out);
+            if (was instanceof TFile) {
+                await vault.modify(was, text);
+                made = was;
+            }
+            else
+                made = await vault.create(out, text);
+        }
+        catch (e) {
+            new Notice(`Couldn't write the NotebookLM file: ${e instanceof Error ? e.message : String(e)}`);
+            return;
+        }
+        const n = pages.length;
+        new Notice(`NotebookLM file ready: ${n} page${n === 1 ? "" : "s"}. Add it to a notebook in NotebookLM as a source.`, 10000);
+        await this.app.workspace.getLeaf(true).openFile(made);
+        const showInFolder = (this.app as unknown as {
+            showInFolder?: (p: string) => void;
+        }).showInFolder;
+        if (Platform.isDesktopApp && showInFolder)
+            showInFolder.call(this.app, out);
+    }
     async openFrontPage(): Promise<void> {
         const adapter = this.app.vault.adapter;
         try {
@@ -364,15 +420,6 @@ export default class BeviaNavigatorPlugin extends Plugin {
     }
     async activateView(): Promise<void> {
         await this.openSidebarView(BEVIA_NAVIGATOR_VIEW_TYPE);
-    }
-    async activateWorldMap(): Promise<void> {
-        const { workspace } = this.app;
-        let leaf: WorkspaceLeaf | null = workspace.getLeavesOfType(BEVIA_WORLD_MAP_VIEW_TYPE)[0] ?? null;
-        if (!leaf) {
-            leaf = workspace.getLeaf(true);
-            await leaf.setViewState({ type: BEVIA_WORLD_MAP_VIEW_TYPE, active: true });
-        }
-        void workspace.revealLeaf(leaf);
     }
     async activateAskView(): Promise<void> {
         await this.openSidebarView(BEVIA_ASK_VIEW_TYPE);

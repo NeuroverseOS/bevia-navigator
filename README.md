@@ -36,8 +36,9 @@ field it can send is listed at https://bevia.co/privacy.
   understood in it, who and what it names, and where it sits. Open a
   Bevia note and see where it came from. Read entirely from the files
   already in your vault, so it works even when the engine is off.
-- **Bevia Chat: Ask and Coach** — the same Chat as the Bevia app, in
-  Obsidian's sidebar. Ask answers from your World; anything about you
+- **Bevia Chat: Ask and Coach** — chat with your World in Obsidian's
+  sidebar (the Bevia app has no chat of its own; your AI apps can also
+  ask over MCP). Ask answers from your World; anything about you
   or your World links to the understanding it rests on, and general
   knowledge shows in grey. Coach helps you think something through, one
   question at a time, with an optional goal. Both chats are kept in your
@@ -162,6 +163,9 @@ files already in the vault through Obsidian's metadata cache.
 
 ## Changes
 
+- **0.8.33** — The Everything graph view draws your whole World: the worldviews, continents and territories (which hold your understandings), and the people, places and things named, each in its own colour. It no longer draws every note in the vault, such as Emerging, Shifted, connections, sources and the journal.
+- **0.8.32** — The Big picture graph view no longer draws the Your World page. It is the overview of your World, not something that connects it, so the view shows only the worldviews and the continents each one holds.
+- **0.8.31** — The Connections graph view shows which territories disagree, changed, build on, repeat or echo each other: each connection sits between the territories it joins, coloured by its kind. Sources are no longer drawn there; each connection's note names its understandings with their sources and dates. Needs a notebook written by a current Bevia app. A new **Everything** view brings back the whole vault, as Obsidian first shows it. The "Open the map" view is gone; the graph views cover it.
 - **0.8.30** — "Check the selected text" shows what your World holds near the sentence, and any disagreements your World already holds, each with its source. (It had been looking for groups the Bevia app no longer sends, so it showed nothing.)
 - **0.8.29** — Fixes from Obsidian's automated review: needs Obsidian 1.7.2 or later; panel text sizes come from the stylesheet; the side panel command's id no longer repeats the plugin's id (rebind its hotkey if you set one).
 - **0.8.28** — Ready for Obsidian's community store: the World map is now built into the plugin like the rest of its code, and its styles load from styles.css; graph views use your vault's own settings folder; the side panel command is "Open the side panel"; small fixes for pop-out windows.

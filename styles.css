@@ -1069,6 +1069,7 @@
 .bevia-chat-text { margin: 4px 0 0; font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; }
 .bevia-chat-question { font-weight: 600; }
 .bevia-chat-general { color: var(--text-muted); }
+.bevia-chat-reasoning { color: var(--text-accent); }
 .bevia-chat-muted { color: var(--text-muted); font-size: 13px; }
 .bevia-chat-small { font-size: 12px; margin: 6px 0 0; }
 .bevia-chat-options { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
@@ -1121,6 +1122,7 @@
 .bevia-chat-header, .bevia-chat-composer { border-color: var(--bv-line); }
 .bevia-chat-mine { background: var(--bv-frame); border: 1px solid var(--bv-line); }
 .bevia-chat-general { color: var(--bv-muted); }
+.bevia-chat-reasoning { color: var(--bv-blue-ink); }
 .bevia-chat-question { color: var(--bv-ink); }
 
 /* Home in the app's look */
@@ -1199,36 +1201,3 @@
   overflow: hidden;
 }
 
-/* The World map (written from src/world-map-source.ts WORLD_MAP_CSS on every build) */
-.bevia-wm { display: flex; flex-direction: column; height: 100%; min-height: 0; width: 100%; background: var(--background-primary, #fff); color: var(--text-normal, #222); font-family: var(--font-interface, system-ui, sans-serif); box-sizing: border-box; }
-.bevia-wm * { box-sizing: border-box; }
-.bevia-wm-bar { display: flex; flex-direction: column; gap: 8px; padding: 10px 16px 8px; border-bottom: 1px solid var(--background-modifier-border, rgba(128,128,128,0.25)); }
-.bevia-wm-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.bevia-wm button { font: inherit; font-size: 0.9em; cursor: pointer; border-radius: 6px; border: 1px solid var(--background-modifier-border, rgba(128,128,128,0.35)); background: var(--background-secondary, rgba(128,128,128,0.08)); color: inherit; padding: 5px 10px; height: auto; box-shadow: none; }
-.bevia-wm button:disabled { opacity: 0.45; cursor: default; }
-.bevia-wm button:focus-visible, .bevia-wm-canvas:focus-visible, .bevia-wm-search input:focus-visible { outline: 2px solid var(--interactive-accent, #6b5bd2); outline-offset: 1px; }
-.bevia-wm-chip { display: inline-flex; align-items: center; gap: 6px; }
-.bevia-wm .bevia-wm-chip.is-on { background: var(--interactive-accent, #6b5bd2); color: var(--text-on-accent, #fff); border-color: transparent; }
-.bevia-wm-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
-.bevia-wm-chip.is-on .bevia-wm-dot { box-shadow: 0 0 0 1.5px var(--text-on-accent, #fff); }
-.bevia-wm-n { opacity: 0.75; font-variant-numeric: tabular-nums; }
-.bevia-wm-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.bevia-wm-search { position: relative; flex: 1 1 200px; max-width: 360px; min-width: 0; }
-.bevia-wm-search input { width: 100%; font: inherit; font-size: 0.9em; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--background-modifier-border, rgba(128,128,128,0.35)); background: var(--background-primary, transparent); color: inherit; }
-.bevia-wm-results { display: none; position: absolute; left: 0; right: 0; top: 100%; z-index: 3; margin-top: 4px; background: var(--background-primary, #fff); border: 1px solid var(--background-modifier-border, rgba(128,128,128,0.35)); border-radius: 6px; max-height: 50vh; overflow-y: auto; }
-.bevia-wm .bevia-wm-hit { display: flex; gap: 8px; width: 100%; text-align: left; border: 0; border-radius: 0; background: transparent; padding: 7px 10px; overflow-wrap: anywhere; }
-.bevia-wm .bevia-wm-hit:hover { background: var(--background-modifier-hover, rgba(128,128,128,0.12)); }
-.bevia-wm-hit-kind { color: var(--text-muted, #777); flex: none; }
-.bevia-wm-none { padding: 8px 10px; color: var(--text-muted, #777); font-size: 0.9em; }
-.bevia-wm-zoom { display: inline-flex; gap: 4px; }
-.bevia-wm-info { font-size: 0.85em; color: var(--text-muted, #777); display: flex; flex-direction: column; gap: 2px; }
-.bevia-wm-info-ov { color: var(--text-normal, #222); }
-.bevia-wm-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; }
-.bevia-wm-canvas { display: block; cursor: grab; outline-offset: -2px; }
-.bevia-wm-canvas.is-dragging { cursor: grabbing; }
-.bevia-wm-tip { display: none; position: absolute; pointer-events: none; max-width: min(320px, calc(100% - 8px)); padding: 6px 9px; border-radius: 6px; font-size: 0.85em; line-height: 1.35; background: var(--background-secondary, #f4f4f4); color: var(--text-normal, #222); border: 1px solid var(--background-modifier-border, rgba(128,128,128,0.35)); box-shadow: 0 2px 8px rgba(0,0,0,0.18); overflow-wrap: anywhere; }
-.bevia-wm-tip-name { font-weight: 600; }
-.bevia-wm-tip-line { margin-top: 4px; }
-.bevia-wm-tip-kind { margin-top: 4px; color: var(--text-muted, #777); }
-@media (max-width: 600px) { .bevia-wm-bar { padding: 8px 16px 6px; gap: 6px; } .bevia-wm button { padding: 5px 8px; } }
-/* End of the World map */

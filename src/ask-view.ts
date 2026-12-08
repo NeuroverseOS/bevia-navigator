@@ -7,6 +7,7 @@ import { keepLine, noteForSource, sourceAndDate, statusLine, type SourcedItem } 
 export const BEVIA_ASK_VIEW_TYPE = "bevia-ask-view";
 type Mode = "ask" | "coach";
 const GENERAL_LEGEND = "Grey sentences are general knowledge, not from your World.";
+const REASONING_LEGEND = "Blue sentences are Bevia's reasoning from what it found, not something your World says.";
 const SHOWN_CITES = 6;
 const newId = (): string => window.crypto?.randomUUID?.() ?? `chat-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 export class BeviaChatView extends ItemView {
@@ -531,16 +532,43 @@ export class BeviaChatView extends ItemView {
             box.createEl("p", { text: r.question });
             const opts = box.createDiv({ cls: "bevia-chat-options" });
             const asked = question || this.askHistory.filter((t) => t.speaker === "person").slice(-1)[0]?.text || "";
-            for (const o of r.options) {
-                const b = opts.createEl("button", { text: o.label });
-                b.onclick = () => void this.choose(asked, r.id, o.value, r.attemptsUsed, o.label);
+            if (r.multiple) {
+                const picked: typeof r.options = [];
+                const go = box.createEl("button", { text: "Ask", cls: "mod-cta" });
+                go.disabled = true;
+                for (const o of r.options) {
+                    const b = opts.createEl("button", { text: o.label });
+                    b.onclick = () => {
+                        const at = picked.indexOf(o);
+                        if (at >= 0) {
+                            picked.splice(at, 1);
+                            b.removeClass("mod-cta");
+                        }
+                        else {
+                            picked.push(o);
+                            b.addClass("mod-cta");
+                        }
+                        go.disabled = picked.length === 0;
+                    };
+                }
+                opts.after(go);
+                go.onclick = () => { if (picked.length)
+                    void this.choose(asked, r.id, picked.map((o) => o.value), r.attemptsUsed, picked.map((o) => o.label).join(" and ")); };
+            }
+            else {
+                for (const o of r.options) {
+                    const b = opts.createEl("button", { text: o.label });
+                    b.onclick = () => void this.choose(asked, r.id, o.value, r.attemptsUsed, o.label);
+                }
             }
             return;
         }
         this.label(box, r.cited.length > 0 ? "From your World" : "Answer");
-        this.markedText(box.createEl("p", { cls: "bevia-chat-text" }), r.text || "No answer came back.", r.general);
+        this.markedText(box.createEl("p", { cls: "bevia-chat-text" }), r.text || "No answer came back.", r.general, r.reasoning);
         if (r.general.some((g) => r.text.includes(g)))
             box.createEl("p", { cls: "bevia-chat-muted bevia-chat-small", text: GENERAL_LEGEND });
+        if (r.reasoning.some((g) => r.text.includes(g)))
+            box.createEl("p", { cls: "bevia-chat-muted bevia-chat-small", text: REASONING_LEGEND });
         const asked = question || this.askHistory.filter((t) => t.speaker === "person").slice(-1)[0]?.text || "";
         void this.homesOf(r.cited).then((homes) => {
             this.whereToFind(box, asked, r.cited, homes);
@@ -676,20 +704,27 @@ export class BeviaChatView extends ItemView {
             meta.appendText(where);
         }
     }
-    private markedText(el: HTMLElement, text: string, general: string[]): void {
-        const marks = [...new Set(general.map((g) => g.trim()).filter(Boolean))].sort((a, b) => b.length - a.length);
+    private markedText(el: HTMLElement, text: string, general: string[], reasoning: string[] = []): void {
+        const kinds = new Map<string, "general" | "reasoning">();
+        for (const g of general.map((x) => x.trim()).filter(Boolean))
+            kinds.set(g, "general");
+        for (const g of reasoning.map((x) => x.trim()).filter(Boolean))
+            kinds.set(g, "reasoning");
+        const marks = [...kinds.keys()].sort((a, b) => b.length - a.length);
         let runs: Array<{
             t: string;
-            g: boolean;
-        }> = [{ t: text, g: false }];
+            k: "general" | "reasoning" | null;
+        }> = [{ t: text, k: null }];
         for (const m of marks) {
-            runs = runs.flatMap((r) => r.g || !r.t.includes(m)
+            runs = runs.flatMap((r) => r.k || !r.t.includes(m)
                 ? [r]
-                : r.t.split(m).flatMap((part, i) => (i === 0 ? [{ t: part, g: false }] : [{ t: m, g: true }, { t: part, g: false }])).filter((x) => x.t.length > 0));
+                : r.t.split(m).flatMap((part, i) => (i === 0 ? [{ t: part, k: null }] : [{ t: m, k: kinds.get(m)! }, { t: part, k: null }])).filter((x) => x.t.length > 0));
         }
         for (const r of runs) {
-            if (r.g)
+            if (r.k === "general")
                 el.createSpan({ cls: "bevia-chat-general", text: r.t, attr: { title: "General knowledge — not from your World" } });
+            else if (r.k === "reasoning")
+                el.createSpan({ cls: "bevia-chat-reasoning", text: r.t, attr: { title: "Bevia's reasoning from what it found — not something your World says" } });
             else
                 el.appendText(r.t);
         }

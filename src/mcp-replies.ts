@@ -104,6 +104,7 @@ export type AskReply = {
     kind: "answer";
     text: string;
     general: string[];
+    reasoning: string[];
     cited: string[];
     considered: number;
     labels: Record<string, string>;
@@ -116,6 +117,7 @@ export type AskReply = {
     id: string;
     options: AskOption[];
     attemptsUsed: number;
+    multiple: boolean;
 } | {
     kind: "unavailable";
     reason: string;
@@ -172,6 +174,7 @@ export function askReplyOf(rpc: unknown): AskReply {
             id: typeof cl.id === "string" ? cl.id : "",
             options: choices.filter((c) => typeof c.label === "string").map((c) => ({ label: c.label as string, value: c.value })),
             attemptsUsed: typeof ctx.attempts_used === "number" ? ctx.attempts_used : 1,
+            multiple: cl.multiple === true,
         };
     }
     const plain = typeof p.answer_plain === "string" ? p.answer_plain.trim() : "";
@@ -183,11 +186,15 @@ export function askReplyOf(rpc: unknown): AskReply {
     const proseLines = stringsOf((p.answer_prose as {
         sentences?: unknown;
     } | undefined)?.sentences);
-    const prose = proseLines.length > 0 ? [proseLines.join(" "), general.join(" ")].filter(Boolean).join("\n\n") : "";
+    const reasoning = stringsOf(p.reasoning_said).length > 0 ? stringsOf(p.reasoning_said) : stringsOf((p.answer_prose as {
+        reasoning?: unknown;
+    } | undefined)?.reasoning);
+    const prose = proseLines.length > 0 ? [proseLines.join(" "), reasoning.join(" "), general.join(" ")].filter(Boolean).join("\n\n") : "";
     return {
         kind: "answer",
         text: prose || plain || md,
         general,
+        reasoning,
         ...citedOf(p),
         askBack,
         gaps: stringsOf(p.honest_gaps),

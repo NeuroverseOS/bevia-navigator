@@ -116,7 +116,7 @@ export async function askTurn(args: {
     }
     const reply = askReplyOf(rpc);
     if (keep && reply.kind === "answer") {
-        const bevias = [...reply.general, ...(reply.askBack ? [reply.askBack] : [])];
+        const bevias = [...reply.general, ...reply.reasoning, ...(reply.askBack ? [reply.askBack] : [])];
         if (bevias.length > 0)
             void captureAssistant(ASK_CHAT_PLATFORM, thread, "Bevia", bevias.join(" "), new Date().toISOString(), reply.model);
     }

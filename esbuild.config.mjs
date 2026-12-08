@@ -70,42 +70,6 @@ const installPlugin = {
   },
 };
 
-// THE WORLD MAP IS COMPILED, NOT EVALUATED. src/world-map-source.ts keeps the map as text, because a published vault's
-// publish.js runs those same characters as a plain script. Inside Obsidian the plugin imports "world-map-runtime":
-// this build reads that text, appends WORLD_MAP_EXPORTS, and bundles the result as an ordinary module. The map's styles
-// are kept in styles.css between two marker lines, rewritten from WORLD_MAP_CSS on every build, so Obsidian loads them
-// with the rest of the plugin's styles and the view creates no style element.
-const MAP_FILE = new URL("./src/world-map-source.ts", import.meta.url);
-function mapPart(re, what) {
-  const m = readFileSync(MAP_FILE, "utf8").match(re);
-  if (!m) throw new Error(`world-map-source.ts: ${what} not found`);
-  return m[1];
-}
-const MAP_CSS_START = "/* The World map (written from src/world-map-source.ts WORLD_MAP_CSS on every build) */";
-const MAP_CSS_END = "/* End of the World map */";
-function syncMapStyles() {
-  const css = mapPart(/export const WORLD_MAP_CSS = `([\s\S]*?)`;/, "WORLD_MAP_CSS");
-  const file = new URL("./styles.css", import.meta.url);
-  const before = readFileSync(file, "utf8");
-  const start = before.indexOf(MAP_CSS_START);
-  const end = before.indexOf(MAP_CSS_END);
-  const kept = start >= 0 && end > start ? before.slice(0, start) + before.slice(end + MAP_CSS_END.length) : before;
-  const after = `${kept.trimEnd()}\n\n${MAP_CSS_START}\n${css.trim()}\n${MAP_CSS_END}\n`;
-  if (after !== before) writeFileSync(file, after);
-}
-const worldMapRuntime = {
-  name: "world-map-runtime",
-  setup(build) {
-    build.onStart(syncMapStyles);
-    build.onResolve({ filter: /^world-map-runtime$/ }, () => ({ path: "world-map-runtime", namespace: "bevia-map" }));
-    build.onLoad({ filter: /.*/, namespace: "bevia-map" }, () => ({
-      contents: `${mapPart(/export const WORLD_MAP_SOURCE = String\.raw\s*`([\s\S]*?)`;/, "WORLD_MAP_SOURCE")}\n${mapPart(/export const WORLD_MAP_EXPORTS = "([^"]*)";/, "WORLD_MAP_EXPORTS")}\n`,
-      loader: "js",
-      watchFiles: [MAP_FILE.pathname],
-    }));
-  },
-};
-
 const context = await esbuild.context({
   banner: { js: banner },
   entryPoints: ["src/main.ts"],
@@ -133,7 +97,7 @@ const context = await esbuild.context({
   treeShaking: true,
   outfile: "main.js",
   minify: prod,
-  plugins: [worldMapRuntime, installPlugin],
+  plugins: [installPlugin],
 });
 
 if (prod) {
