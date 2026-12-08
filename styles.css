@@ -1146,6 +1146,8 @@
 .bevia-world-children { margin-left: 14px; }
 .bevia-world-worldview > .bevia-world-line .bevia-world-label { font-weight: 600; }
 
+/* A page's buttons: Ask about this, Make a NotebookLM file — side by side, wrapping on a narrow panel. */
+.bevia-nav-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0; }
 /* See the graph as — one button per view, wrapping on a narrow panel. */
 .bevia-nav-graph-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0 12px; }
 .bevia-nav-graph-row p { width: 100%; margin: 0 0 2px; }

@@ -195,7 +195,7 @@ export class BeviaNavigatorSettingTab extends PluginSettingTab {
             .setCta()
             .onClick(async () => {
             if (!s.localPort) {
-                new Notice("Enter the Bevia app port first — it's the number after the colon in the address the Bevia app shows under Settings › Keys › Pair a phone.");
+                new Notice("Enter the Bevia app port first — it's the number after the colon in the address the Bevia app shows under Settings › Share your World › Keys › Reach from my other devices › Pair a phone.");
                 return;
             }
             if (!pairingCode) {

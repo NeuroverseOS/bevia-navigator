@@ -1,5 +1,5 @@
 import { BEVIA_WORLD_VIEW_TYPE, BeviaWorldView, showInGraph } from "./world-view";
-import { FileSystemAdapter, MarkdownView, Notice, Platform, Plugin, TFile, WorkspaceLeaf } from "obsidian";
+import { FileSystemAdapter, MarkdownView, Menu, Notice, Platform, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { LOCKED_LINE, READING_BURST, isLockedNote, stillReading } from "./locked-notes";
 import { setChatPlace } from "./chat-client";
 import { BEVIA_NAVIGATOR_VIEW_TYPE, BeviaNavigatorView, renderGraphButtons, } from "./view";
@@ -9,7 +9,7 @@ import { BEVIA_ASK_VIEW_TYPE, BeviaChatView, } from "./ask-view";
 import { GRAPH_RECIPES, applyGraphRecipe } from "./graph-recipes";
 import { autoPairWithLocalEngine, checkLocalLink, requestVaultRead, setLocalRouting, setOwnVaultAllow, type OwnVaultClaim, type VaultReadOutcome } from "./local";
 import { engineAnswers, findRunningBevia, vaultWorld } from "./discover";
-import { NOTEBOOKLM_FOLDER, notebookFile, notebookFileName, pagesUnder } from "./notebooklm";
+import { NOTEBOOKLM_FOLDER, notebookFile, notebookFileName, pagesUnder, wholeWorldFiles, wholeWorldGroups } from "./notebooklm";
 import { BeviaNavigatorSettingTab, DEFAULT_SETTINGS, type BeviaNavigatorSettings, } from "./settings";
 const FRONT_PAGE = "Bevia/Your World.md";
 export default class BeviaNavigatorPlugin extends Plugin {
@@ -85,6 +85,34 @@ export default class BeviaNavigatorPlugin extends Plugin {
             if (file.path.startsWith("Bevia/"))
                 menu.addItem((i) => i.setTitle("Make a NotebookLM file").setIcon("file-output").onClick(() => void this.makeNotebookLMFile(file)));
         }));
+        this.registerEvent(this.app.workspace.on("editor-menu", (menu, _editor, view) => {
+            const file = view.file;
+            if (!file || file.extension !== "md" || !file.path.startsWith("Bevia/"))
+                return;
+            menu.addItem((i) => i.setTitle("Make a NotebookLM file").setIcon("file-output").onClick(() => void this.makeNotebookLMFile(file)));
+            menu.addItem((i) => i.setTitle("Show in the graph").setIcon("git-fork").onClick(() => void showInGraph(this, file.path)));
+        }));
+        this.registerDomEvent(document, "contextmenu", (evt: MouseEvent) => {
+            const target = evt.target instanceof HTMLElement ? evt.target : null;
+            if (!target?.closest(".markdown-reading-view, .markdown-preview-view") || target.closest("a"))
+                return;
+            let file: TFile | null = null;
+            this.app.workspace.iterateAllLeaves((leaf) => {
+                if (leaf.view instanceof MarkdownView && leaf.view.containerEl.contains(target))
+                    file = leaf.view.file;
+            });
+            const page = file as TFile | null;
+            if (!page || page.extension !== "md" || !page.path.startsWith("Bevia/"))
+                return;
+            evt.preventDefault();
+            const menu = new Menu();
+            const chosen = window.getSelection()?.toString() ?? "";
+            if (chosen.trim())
+                menu.addItem((i) => i.setTitle("Copy").setIcon("copy").onClick(() => void navigator.clipboard.writeText(chosen)));
+            menu.addItem((i) => i.setTitle("Make a NotebookLM file").setIcon("file-output").onClick(() => void this.makeNotebookLMFile(page)));
+            menu.addItem((i) => i.setTitle("Show in the graph").setIcon("git-fork").onClick(() => void showInGraph(this, page.path)));
+            menu.showAtMouseEvent(evt);
+        });
         this.addCommand({
             id: "bevia-notebooklm-file",
             name: "Make a NotebookLM file from this page",
@@ -96,6 +124,11 @@ export default class BeviaNavigatorPlugin extends Plugin {
                     void this.makeNotebookLMFile(file);
                 return true;
             },
+        });
+        this.addCommand({
+            id: "bevia-notebooklm-whole-world",
+            name: "Make a NotebookLM file of my whole World",
+            callback: () => void this.makeWholeWorldNotebookLM(),
         });
         if (!this.settings.worldTreeShown) {
             this.app.workspace.onLayoutReady(async () => {
@@ -353,6 +386,53 @@ export default class BeviaNavigatorPlugin extends Plugin {
             console.warn("[Bevia] could not restore new-note location:", e);
         }
     }
+    async makeWholeWorldNotebookLM(): Promise<void> {
+        const { vault, metadataCache } = this.app;
+        const linksOf = (path: string): string[] => {
+            const links = metadataCache.getCache(path)?.links ?? [];
+            return links.map((l) => metadataCache.getFirstLinkpathDest(l.link, path)?.path).filter((p): p is string => !!p);
+        };
+        const titleOf = (path: string) => path.split("/").pop()!.replace(/\.md$/, "");
+        const notice = new Notice("Making your whole World into a NotebookLM file…", 0);
+        try {
+            const groups = wholeWorldGroups(vault.getMarkdownFiles().map((f) => f.path), linksOf, titleOf);
+            if (!groups.length) {
+                notice.hide();
+                new Notice("Your World has no map yet, so there is nothing to put in the file.");
+                return;
+            }
+            const read: Array<{
+                title: string;
+                pages: Array<{
+                    title: string;
+                    markdown: string;
+                }>;
+            }> = [];
+            for (const g of groups) {
+                const pages: Array<{
+                    title: string;
+                    markdown: string;
+                }> = [];
+                for (const p of g.paths) {
+                    const f = vault.getAbstractFileByPath(p);
+                    if (f instanceof TFile)
+                        pages.push({ title: f.basename, markdown: await vault.cachedRead(f) });
+                }
+                read.push({ title: g.title, pages });
+            }
+            const world = vault.getName().replace(/^Bevia Vault\s*[—-]\s*/, "") || null;
+            const files = wholeWorldFiles({ world, madeOn: new Date().toISOString().slice(0, 10), groups: read });
+            const where = await this.saveForNotebookLM(files);
+            notice.hide();
+            new Notice(files.length === 1
+                ? `Saved "${files[0].name}" ${where}. Add it to a notebook in NotebookLM as a source.`
+                : `Your World is too big for one NotebookLM source, so it is ${files.length} files ${where}. Add them all to the same notebook.`, 15000);
+        }
+        catch (e) {
+            notice.hide();
+            new Notice(`Couldn't make the NotebookLM file: ${(e as Error).message}`);
+        }
+    }
     async makeNotebookLMFile(file: TFile): Promise<void> {
         const { vault, metadataCache } = this.app;
         const linksOf = (path: string): string[] => {
@@ -371,31 +451,71 @@ export default class BeviaNavigatorPlugin extends Plugin {
         }
         const world = vault.getName().replace(/^Bevia Vault\s*[—-]\s*/, "") || null;
         const text = notebookFile({ title: file.basename, world, madeOn: new Date().toISOString().slice(0, 10), pages });
-        const out = `${NOTEBOOKLM_FOLDER}/${notebookFileName(file.basename)}`;
-        let made: TFile;
+        const name = notebookFileName(file.basename);
+        let where: string;
         try {
-            if (!vault.getAbstractFileByPath(NOTEBOOKLM_FOLDER))
-                await vault.createFolder(NOTEBOOKLM_FOLDER);
-            const was = vault.getAbstractFileByPath(out);
-            if (was instanceof TFile) {
-                await vault.modify(was, text);
-                made = was;
-            }
-            else
-                made = await vault.create(out, text);
+            where = await this.saveForNotebookLM([{ name, text }]);
         }
         catch (e) {
-            new Notice(`Couldn't write the NotebookLM file: ${e instanceof Error ? e.message : String(e)}`);
+            new Notice(`Couldn't save the NotebookLM file: ${e instanceof Error ? e.message : String(e)}`);
             return;
         }
         const n = pages.length;
-        new Notice(`NotebookLM file ready: ${n} page${n === 1 ? "" : "s"}. Add it to a notebook in NotebookLM as a source.`, 10000);
-        await this.app.workspace.getLeaf(true).openFile(made);
-        const showInFolder = (this.app as unknown as {
-            showInFolder?: (p: string) => void;
-        }).showInFolder;
-        if (Platform.isDesktopApp && showInFolder)
-            showInFolder.call(this.app, out);
+        new Notice(`Saved "${name}" ${where} (${n} page${n === 1 ? "" : "s"}). Add it to a notebook in NotebookLM as a source.`, 15000);
+    }
+    async saveForNotebookLM(files: ReadonlyArray<{
+        name: string;
+        text: string;
+    }>): Promise<string> {
+        const req = (window as unknown as {
+            require?: (n: string) => unknown;
+        }).require;
+        if (Platform.isDesktopApp && req) {
+            const fs = req("fs") as {
+                promises: {
+                    writeFile(p: string, d: string, enc: string): Promise<void>;
+                    mkdir(p: string, o: {
+                        recursive: boolean;
+                    }): Promise<unknown>;
+                };
+            };
+            const os = req("os") as {
+                homedir(): string;
+            };
+            const path = req("path") as {
+                join(...p: string[]): string;
+            };
+            const dir = path.join(os.homedir(), "Downloads");
+            await fs.promises.mkdir(dir, { recursive: true });
+            const written: string[] = [];
+            for (const f of files) {
+                const out = path.join(dir, f.name);
+                await fs.promises.writeFile(out, f.text, "utf8");
+                written.push(out);
+            }
+            try {
+                (req("electron") as {
+                    shell: {
+                        showItemInFolder(p: string): void;
+                    };
+                }).shell.showItemInFolder(written[0]);
+            }
+            catch { /* ignored */ }
+            return "to your Downloads folder";
+        }
+        const { vault } = this.app;
+        if (!vault.getAbstractFileByPath(NOTEBOOKLM_FOLDER))
+            await vault.createFolder(NOTEBOOKLM_FOLDER);
+        for (const f of files) {
+            const out = `${NOTEBOOKLM_FOLDER}/${f.name}`;
+            const text = `---\nbevia_generated: true\n---\n${f.text}`;
+            const was = vault.getAbstractFileByPath(out);
+            if (was instanceof TFile)
+                await vault.modify(was, text);
+            else
+                await vault.create(out, text);
+        }
+        return `to the ${NOTEBOOKLM_FOLDER} folder in this vault`;
     }
     async openFrontPage(): Promise<void> {
         const adapter = this.app.vault.adapter;

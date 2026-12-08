@@ -76,12 +76,13 @@ export const GRAPH_RECIPES: GraphRecipe[] = [
     },
     {
         key: "sources",
-        legend: ["Sources", "Themes they share"],
+        legend: ["Where they came from", "Sources", "Themes they share"],
         label: "Sources",
-        desc: "Every source — your notes, chats, files and feeds — with the themes they share between them. Sources close together work on the same theme.",
-        search: "tag:#source OR tag:#concern",
+        desc: "Every source — your notes, chats, files and feeds — gathered round the repository, folder or chat app it came from, with the themes they share. Sources close together work on the same theme.",
+        search: "tag:#source OR tag:#concern OR tag:#source-place",
         showOrphans: true,
         groups: [
+            { query: "tag:#source-place", color: c(0x2c3e50) },
             { query: "tag:#source", color: c(0xc0853b) },
             { query: "tag:#concern", color: c(0xd0d0d0) },
         ],

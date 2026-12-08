@@ -48,6 +48,34 @@ function localBase(port?: number, host?: string): string {
     const h = sanitizeLocalHost(host ?? routing.host) ?? "127.0.0.1";
     return `http://${h}:${port ?? routing.port}`;
 }
+const hex = (b: ArrayBuffer) => Array.from(new Uint8Array(b)).map((x) => x.toString(16).padStart(2, "0")).join("");
+const sha256 = async (s: string) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+export async function engineProves(base: string, token: string): Promise<boolean> {
+    try {
+        const nonce = hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
+        const tokenHash = await sha256(token);
+        const res = await requestUrl({ url: `${base}/prove?key=${await sha256(tokenHash)}&nonce=${nonce}`, method: "GET", throw: false });
+        if (res.status !== 200)
+            return false;
+        const proof = (res.json as {
+            proof?: unknown;
+        } | null)?.proof;
+        const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(tokenHash), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+        const want = hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`bevia-proof/v1:${nonce}`)));
+        return typeof proof === "string" && proof === want;
+    }
+    catch {
+        return false;
+    }
+}
+async function keyHeader(token = routing.token, base = localBase()): Promise<{
+    Authorization: string;
+}> {
+    if (!token || !(await engineProves(base, token))) {
+        throw new BeviaApiError("The Bevia app isn't answering on this computer. Open it (or update it), then try again.", 0);
+    }
+    return { Authorization: `Bearer ${token}` };
+}
 export type PairOutcome = {
     ok: true;
     sensor_id: string;
@@ -58,9 +86,9 @@ export type PairOutcome = {
     message: string;
 };
 const PAIR_ERROR_COPY: Record<string, string> = {
-    code_expired: "That code expired — press Show a code again under Settings › Keys › Pair a phone in the Bevia app.",
-    code_mismatch: "That code doesn't match — check the code under Settings › Keys › Pair a phone in the Bevia app and try again.",
-    no_active_code: "No pairing code is open — press Show a code under Settings › Keys › Pair a phone in the Bevia app first.",
+    code_expired: "That code expired — press Show a code again under Settings › Share your World › Keys › Reach from my other devices › Pair a phone in the Bevia app.",
+    code_mismatch: "That code doesn't match — check the code under Settings › Share your World › Keys › Reach from my other devices › Pair a phone in the Bevia app and try again.",
+    no_active_code: "No pairing code is open — press Show a code under Settings › Share your World › Keys › Reach from my other devices › Pair a phone in the Bevia app first.",
 };
 export async function pairWithLocalEngine(port: number, code: string, name: string, host?: string): Promise<PairOutcome> {
     try {
@@ -110,7 +138,7 @@ export async function autoPairWithLocalEngine(port: number, name: string, host?:
             url: `${localBase(port, host)}/pair/local`,
             method: "POST",
             contentType: "application/json",
-            ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+            ...(token ? { headers: await keyHeader(token, localBase(port, host)) } : {}),
             body: JSON.stringify({ name, kind: "obsidian", ...(claim ?? {}) }),
             throw: false,
         });
@@ -132,7 +160,7 @@ export async function autoPairWithLocalEngine(port: number, name: string, host?:
             return {
                 ok: false,
                 message: "That address isn't this computer — to connect from another " +
-                    "device, enter the code from Settings › Keys › Pair a phone in the Bevia app.",
+                    "device, enter the code from Settings › Share your World › Keys › Reach from my other devices › Pair a phone in the Bevia app.",
             };
         }
         let reason = "";
@@ -162,7 +190,7 @@ async function localPost<T>(path: string, body: unknown, retried = false): Promi
         url: `${localBase()}${path}`,
         method: "POST",
         contentType: "application/json",
-        headers: { Authorization: `Bearer ${routing.token}` },
+        headers: await keyHeader(),
         body: JSON.stringify(body),
         throw: false,
     });
@@ -199,7 +227,7 @@ async function refusalOf(): Promise<"waiting" | "not_allowed" | "revoked"> {
         const res = await requestUrl({
             url: `${localBase()}/whoami`,
             method: "GET",
-            headers: { Authorization: `Bearer ${routing.token}` },
+            headers: await keyHeader(),
             throw: false,
         });
         if (res.status < 200 || res.status >= 300)
@@ -221,7 +249,7 @@ export async function checkLocalLink(): Promise<LocalLinkState> {
         const res = await requestUrl({
             url: `${localBase()}/whoami`,
             method: "GET",
-            headers: { Authorization: `Bearer ${routing.token}` },
+            headers: await keyHeader(),
             throw: false,
         });
         if (res.status >= 200 && res.status < 300) {
@@ -258,7 +286,7 @@ export async function requestVaultRead(claim: OwnVaultClaim, newWorld = false): 
             url: `${localBase()}/vault/read`,
             method: "POST",
             contentType: "application/json",
-            headers: { Authorization: `Bearer ${routing.token}` },
+            headers: await keyHeader(),
             body: JSON.stringify({ ...claim, ...(newWorld ? { new_world: true } : {}) }),
             throw: false,
         });
@@ -282,7 +310,7 @@ export async function worldVaultPath(): Promise<string | null> {
     if (!routing.token)
         return null;
     try {
-        const res = await requestUrl({ url: `${localBase()}/vault/world`, method: "GET", headers: { Authorization: `Bearer ${routing.token}` }, throw: false });
+        const res = await requestUrl({ url: `${localBase()}/vault/world`, method: "GET", headers: await keyHeader(), throw: false });
         if (res.status < 200 || res.status >= 300)
             return null;
         const v = (res.json as {

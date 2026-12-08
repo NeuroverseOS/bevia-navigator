@@ -3,6 +3,7 @@ import { GRAPH_RECIPES, applyGraphRecipe, currentGraphRecipe } from "./graph-rec
 import { FileSystemAdapter, ItemView, TFile, WorkspaceLeaf } from "obsidian";
 import type BeviaNavigatorPlugin from "./main";
 import { COPYING_WORLD, worldMarkerPresent } from "./world-view";
+import { PLACES_FOLDER } from "./notebooklm";
 export const BEVIA_NAVIGATOR_VIEW_TYPE = "bevia-navigator-view";
 const ROOT = "Bevia/";
 const SHOWN = 8;
@@ -138,6 +139,8 @@ export class BeviaNavigatorView extends ItemView {
         const kind = world.kindOf.get(active.path);
         if (kind)
             return this.renderWorldNote(wrap, active, kind, world);
+        if (active.path.startsWith(PLACES_FOLDER))
+            return this.renderPlace(wrap, active);
         if (active.path.startsWith(ROOT))
             return this.renderOverview(wrap, world);
         const sources = this.sourcesOf(active, world);
@@ -281,6 +284,20 @@ export class BeviaNavigatorView extends ItemView {
         const b = parent.createEl("button", { text: "Ask about this", cls: cta ? "mod-cta" : "" });
         b.onclick = () => void this.plugin.askBevia(question);
     }
+    private pageButtons(parent: HTMLElement, question: string, file: TFile, covers = "This page and everything under it on the map"): void {
+        const row = parent.createDiv({ cls: "bevia-nav-actions" });
+        this.askButton(row, question);
+        const nb = row.createEl("button", { text: "Make a NotebookLM file" });
+        nb.title = `${covers}, as one file to add to NotebookLM.`;
+        nb.onclick = () => void this.plugin.makeNotebookLMFile(file);
+    }
+    private renderPlace(wrap: HTMLElement, file: TFile): void {
+        this.eyebrow(wrap, "Where it came from");
+        const title = this.titleOf(file.path);
+        wrap.createEl("h3", { text: title });
+        wrap.createEl("p", { cls: "bevia-nav-muted", text: "Make a NotebookLM file of everything Bevia read from here, and nothing from anywhere else." });
+        this.pageButtons(wrap, `What does my World say about "${title}"?`, file, "Everything read from this place");
+    }
     private async renderNoWorldYet(wrap: HTMLElement): Promise<void> {
         this.eyebrow(wrap, "Bevia");
         renderChatButton(wrap.createDiv({ cls: "bevia-nav-graph-row" }), this.plugin);
@@ -306,6 +323,8 @@ export class BeviaNavigatorView extends ItemView {
             .map(([k, n]) => count(n, k));
         wrap.createEl("p", { cls: "bevia-nav-muted", text: parts.join(" · ") });
         wrap.createEl("p", { cls: "bevia-nav-muted", text: "Open any note to see what Bevia found in it." });
+        const nb = wrap.createDiv({ cls: "bevia-nav-actions" }).createEl("button", { text: "Make a NotebookLM file of my whole World" });
+        nb.onclick = () => void this.plugin.makeWholeWorldNotebookLM();
     }
     private graphRow(wrap: HTMLElement): void {
         renderGraphButtons(wrap, this.plugin);
@@ -349,7 +368,7 @@ export class BeviaNavigatorView extends ItemView {
             this.list(wrap, "From", this.ofKind(into, ["source"], world), world);
             this.list(wrap, "Names", this.ofKind(into, NAME_KINDS, world), world);
             this.list(wrap, "Sits in", this.ofKind(world.out(file.path), REGION_KINDS, world), world);
-            this.askButton(wrap, `Tell me more about: ${title}`);
+            this.pageButtons(wrap, `Tell me more about: ${title}`, file);
             return;
         }
         if (REGION_KINDS.includes(kind)) {
@@ -362,7 +381,7 @@ export class BeviaNavigatorView extends ItemView {
             this.list(wrap, "Part of", this.ofKind(into, REGION_KINDS, world), world);
             this.list(wrap, "Contains", this.ofKind(out, REGION_KINDS, world), world);
             this.list(wrap, "Understood here", members, world);
-            this.askButton(wrap, `What does my World say about "${title}"?`);
+            this.pageButtons(wrap, `What does my World say about "${title}"?`, file);
             return;
         }
         if (kind === "source")
@@ -377,6 +396,6 @@ export class BeviaNavigatorView extends ItemView {
             wrap.createEl("p", { cls: "bevia-nav-muted", text: `${count(total, "matter")}, listed in this note.` });
         if (kind === "source")
             this.list(wrap, "Sits in", this.ofKind(world.into(file.path), REGION_KINDS, world), world);
-        this.askButton(wrap, `What does my World say about "${title}"?`);
+        this.pageButtons(wrap, `What does my World say about "${title}"?`, file);
     }
 }
