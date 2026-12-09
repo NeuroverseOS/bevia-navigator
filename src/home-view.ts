@@ -221,6 +221,8 @@ export class BeviaHomeView extends ItemView {
                 }
                 if (!openVaultFolder(path))
                     openSaid.setText("Your World's vault appears once Bevia has read something. Try again in a few minutes.");
+                else
+                    openSaid.setText("If Obsidian says it can't find the vault, press Open in Obsidian in the Bevia app once. That adds your World to Obsidian's list.");
             };
             return;
         }

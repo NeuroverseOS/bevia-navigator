@@ -145,18 +145,6 @@ export function openVaultFolder(path: string): boolean {
     const fs = nodeRequire<NodeFs>("fs");
     if (!fs || !fs.existsSync(path))
         return false;
-    const electron = nodeRequire<{
-        ipcRenderer?: {
-            sendSync(channel: string, ...args: unknown[]): unknown;
-        };
-    }>("electron");
-    try {
-        if (electron?.ipcRenderer) {
-            electron.ipcRenderer.sendSync("vault-open", path, false);
-            return true;
-        }
-    }
-    catch { /* ignored */ }
     window.open(`obsidian://open?path=${encodeURIComponent(path)}`);
     return true;
 }
