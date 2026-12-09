@@ -1,10 +1,11 @@
 {
   "id": "bevia-navigator",
   "name": "Bevia Navigator",
-  "version": "0.8.40",
+  "version": "0.8.41",
   "minAppVersion": "1.7.2",
   "description": "Connects your notes for you: what agrees, what changed and where each idea came from, as links in your vault. Then use it as private AI memory. Needs the free Bevia app. Stays on your computer.",
   "author": "Bevia",
   "authorUrl": "https://bevia.co",
-  "isDesktopOnly": true
+  "isDesktopOnly": true,
+  "fundingUrl": "https://ko-fi.com/bevia"
 }

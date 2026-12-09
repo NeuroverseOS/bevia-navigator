@@ -72,6 +72,8 @@ for your own World, including for your work. Read every source
 you like: this vault, your AI conversations, your repos, your meetings.
 There is nothing to unlock, no trial, and no per-source limit.
 
+If Bevia helps you and you'd like to support it: [ko-fi.com/bevia](https://ko-fi.com/bevia).
+
 Building your own tools against Bevia's published interfaces is free too,
 and what you build is yours to sell. Only commercializing *Bevia itself* —
 redistributing, reselling, white-labeling, embedding the engine, or hosting
@@ -163,6 +165,7 @@ files already in the vault through Obsidian's metadata cache.
 
 ## Changes
 
+- **0.8.41** — A Support link (Ko-fi) on the plugin's page in Obsidian. Nothing else changed.
 - **0.8.33** — The Everything graph view draws your whole World: the worldviews, continents and territories (which hold your understandings), and the people, places and things named, each in its own colour. It no longer draws every note in the vault, such as Emerging, Shifted, connections, sources and the journal.
 - **0.8.32** — The Big picture graph view no longer draws the Your World page. It is the overview of your World, not something that connects it, so the view shows only the worldviews and the continents each one holds.
 - **0.8.31** — The Connections graph view shows which territories disagree, changed, build on, repeat or echo each other: each connection sits between the territories it joins, coloured by its kind. Sources are no longer drawn there; each connection's note names its understandings with their sources and dates. Needs a notebook written by a current Bevia app. A new **Everything** view brings back the whole vault, as Obsidian first shows it. The "Open the map" view is gone; the graph views cover it.
