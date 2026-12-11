@@ -1,11 +1,12 @@
 import { ItemView, TFile, WorkspaceLeaf } from "obsidian";
 import type BeviaNavigatorPlugin from "./main";
 import { askTurn, beviaStatus, checkClaim, coachTurn, coachWords, keepNote, KEEP_NAME_PLACEHOLDER, KEEP_WHO, type KeepWho, type AskReply, type CaptureState, type ChatTurn, type CheckReply, type CoachReply, LOOKING_AT_VIEW_EXCERPT, } from "./chat-client";
-import { isBeviaCopy, understandingAnchor } from "./locked-notes";
+import { isBeviaCopy, pageAnchors, understandingAnchor } from "./locked-notes";
 import { GRAPH_RECIPES, currentGraphRecipe } from "./graph-recipes";
 import { keepLine, noteForSource, sourceAndDate, statusLine, type SourcedItem } from "./mcp-replies";
 export const BEVIA_ASK_VIEW_TYPE = "bevia-ask-view";
 type Mode = "ask" | "coach";
+export const ASK_CAN_ANSWER_NOTEBOOK = "I can answer broad questions about your World; open a page and ask about it to go deeper.";
 const GENERAL_LEGEND = "Grey sentences are general knowledge, not from your World.";
 const REASONING_LEGEND = "Blue sentences are Bevia's reasoning from what it found, not something your World says.";
 const SHOWN_CITES = 6;
@@ -16,12 +17,20 @@ export class BeviaChatView extends ItemView {
     private askChat = newId();
     private coachChat = newId();
     private askHistory: ChatTurn[] = [];
+    private earlierCited: string[] = [];
     private coachHistory: Array<{
         speaker: "her" | "coach";
         text: string;
     }> = [];
     private goal = "";
     private busy = false;
+    private pendingClarify: {
+        question: string;
+        id: string;
+        attemptsUsed: number;
+        box: HTMLElement;
+        buttons: HTMLButtonElement[];
+    } | null = null;
     private threadEl: HTMLElement | null = null;
     private inputEl: HTMLTextAreaElement | null = null;
     private sendEl: HTMLButtonElement | null = null;
@@ -135,6 +144,7 @@ export class BeviaChatView extends ItemView {
     }
     private render(): void {
         const root = this.contentEl;
+        this.pendingClarify = null;
         root.empty();
         root.addClass("bevia-chat");
         const header = root.createDiv({ cls: "bevia-chat-header" });
@@ -279,6 +289,13 @@ export class BeviaChatView extends ItemView {
             use.onclick = () => { this.lookingAt = offer; this.lookingView = null; this.offered = null; this.drawLooking(); };
         }
     }
+    private async earlierAnchors(): Promise<string[]> {
+        return Promise.all(this.earlierCited.map((id) => understandingAnchor(id)));
+    }
+    private keepCited(reply: AskReply): void {
+        if (reply.kind === "answer" && reply.cited.length > 0)
+            this.earlierCited = [...reply.cited];
+    }
     private async lookingAtNow(): Promise<{
         title: string;
         excerpt: string;
@@ -287,6 +304,7 @@ export class BeviaChatView extends ItemView {
             id: string;
         } | null;
         view?: boolean;
+        anchors?: string[];
     } | null> {
         if (this.lookingView)
             return this.viewNow(this.lookingView);
@@ -296,7 +314,7 @@ export class BeviaChatView extends ItemView {
         try {
             const text = await this.app.vault.cachedRead(f);
             const body = text.replace(/^---\n[\s\S]*?\n---\n/, "");
-            return { title: f.basename, excerpt: body.slice(0, 2000), ref: this.refs.get(f.path) ?? null };
+            return { title: f.basename, excerpt: body.slice(0, 2000), ref: this.refs.get(f.path) ?? null, anchors: this.anchorsOf(f) };
         }
         catch {
             return { title: f.basename, excerpt: "" };
@@ -351,6 +369,7 @@ export class BeviaChatView extends ItemView {
         if (this.mode === "ask") {
             this.askChat = newId();
             this.askHistory = [];
+            this.earlierCited = [];
             if (this.offeredView) {
                 this.lookingView = this.offeredView;
                 this.lookingAt = null;
@@ -379,6 +398,7 @@ export class BeviaChatView extends ItemView {
         const el = this.threadEl!.createDiv({ cls: "bevia-chat-empty" });
         if (this.mode === "ask") {
             el.createEl("p", { text: "Ask anything. What comes from your World links to where it came from; general knowledge is shown in grey." });
+            el.createEl("p", { text: ASK_CAN_ANSWER_NOTEBOOK });
         }
         else {
             el.createEl("p", { text: "Coach helps you think something through. It asks one question at a time, and gives options only when you ask for advice." });
@@ -396,13 +416,28 @@ export class BeviaChatView extends ItemView {
         this.threadEl.querySelector(".bevia-chat-empty")?.remove();
         this.inputEl.value = "";
         this.setBusy(true);
-        const savedEl = this.appendMine(text);
+        const pending = this.mode === "ask" ? this.pendingClarify : null;
+        if (pending)
+            this.settleClarify(pending, null);
+        const savedEl = pending ? this.appendMineAfter(text, pending.box) : this.appendMine(text);
         const onCapture = (s: CaptureState): void => this.showCapture(savedEl, s);
-        const wait = this.appendWaiting(this.mode === "ask" ? "Bevia is looking…" : "Coach is thinking…");
+        const wait = pending ? this.appendWaitingAfter("Bevia is looking…", savedEl) : this.appendWaiting(this.mode === "ask" ? "Bevia is looking…" : "Coach is thinking…");
         try {
-            if (this.mode === "ask") {
-                const reply = await askTurn({ chatId: this.askChat, question: text, history: this.askHistory, lookingAt: await this.lookingAtNow(), onCapture });
+            if (pending) {
+                const reply = await askTurn({ chatId: this.askChat, question: pending.question, said: text, history: this.askHistory, lookingAt: await this.lookingAtNow(), earlierCited: await this.earlierAnchors(), clarification: { answers: pending.id, chosen: { kind: "referent", label: text }, attempts_used: pending.attemptsUsed }, onCapture });
                 wait.remove();
+                this.keepCited(reply);
+                this.askHistory.push({ speaker: "person", text });
+                if (reply.kind === "answer" && reply.text)
+                    this.askHistory.push({ speaker: "bevia", text: reply.text });
+                this.appendAsk(reply, pending.question, savedEl);
+                if (reply.kind === "unavailable")
+                    void this.refreshStatus();
+            }
+            else if (this.mode === "ask") {
+                const reply = await askTurn({ chatId: this.askChat, question: text, history: this.askHistory, lookingAt: await this.lookingAtNow(), earlierCited: await this.earlierAnchors(), onCapture });
+                wait.remove();
+                this.keepCited(reply);
                 this.askHistory.push({ speaker: "person", text });
                 if (reply.kind === "answer" && reply.text)
                     this.askHistory.push({ speaker: "bevia", text: reply.text });
@@ -426,18 +461,23 @@ export class BeviaChatView extends ItemView {
             this.scrollToEnd();
         }
     }
-    private async choose(question: string, answers: string, chosen: unknown, attemptsUsed: number, label: string): Promise<void> {
+    private async choose(question: string, answers: string, chosen: unknown, attemptsUsed: number, label: string, at?: HTMLElement, picked?: HTMLButtonElement[]): Promise<void> {
         if (this.busy || !this.threadEl)
             return;
+        const pending = this.pendingClarify && this.pendingClarify.box === at ? this.pendingClarify : null;
+        if (pending)
+            this.settleClarify(pending, picked ?? null);
         this.setBusy(true);
-        this.appendMine(label).querySelector(".bevia-chat-saved")?.remove();
-        const wait = this.appendWaiting("Bevia is looking…");
+        const mine = at ? this.appendMineAfter(label, at) : this.appendMine(label);
+        mine.querySelector(".bevia-chat-saved")?.remove();
+        const wait = this.appendWaitingAfter("Bevia is looking…", mine);
         try {
-            const reply = await askTurn({ chatId: this.askChat, question, history: this.askHistory, lookingAt: await this.lookingAtNow(), clarification: { answers, chosen, attempts_used: attemptsUsed } });
+            const reply = await askTurn({ chatId: this.askChat, question, history: this.askHistory, lookingAt: await this.lookingAtNow(), earlierCited: await this.earlierAnchors(), clarification: { answers, chosen, attempts_used: attemptsUsed } });
             wait.remove();
+            this.keepCited(reply);
             if (reply.kind === "answer" && reply.text)
                 this.askHistory.push({ speaker: "bevia", text: reply.text });
-            this.appendAsk(reply, question);
+            this.appendAsk(reply, question, mine);
         }
         finally {
             this.setBusy(false);
@@ -488,6 +528,8 @@ export class BeviaChatView extends ItemView {
     }
     private setBusy(b: boolean): void {
         this.busy = b;
+        for (const btn of this.pendingClarify?.buttons ?? [])
+            btn.disabled = b;
         if (this.sendEl)
             this.sendEl.disabled = b;
         if (this.keepEl)
@@ -498,6 +540,24 @@ export class BeviaChatView extends ItemView {
         this.label(box, what);
         box.createEl("p", { text });
         this.scrollToEnd();
+    }
+    private settleClarify(p: NonNullable<BeviaChatView["pendingClarify"]>, picked: HTMLButtonElement[] | null): void {
+        for (const btn of p.buttons) {
+            btn.disabled = true;
+            btn.toggleClass("mod-cta", !!picked?.includes(btn));
+        }
+        if (this.pendingClarify === p)
+            this.pendingClarify = null;
+    }
+    private appendMineAfter(text: string, at: HTMLElement): HTMLElement {
+        const box = this.appendMine(text);
+        at.insertAdjacentElement("afterend", box);
+        return box;
+    }
+    private appendWaitingAfter(text: string, at: HTMLElement): HTMLElement {
+        const el = this.appendWaiting(text);
+        at.insertAdjacentElement("afterend", el);
+        return el;
     }
     private appendMine(text: string): HTMLElement {
         const box = this.threadEl!.createDiv({ cls: "bevia-chat-mine" });
@@ -521,8 +581,10 @@ export class BeviaChatView extends ItemView {
     private label(parent: HTMLElement, text: string): void {
         parent.createDiv({ cls: "bevia-label", text });
     }
-    private appendAsk(r: AskReply, question = ""): void {
+    private appendAsk(r: AskReply, question = "", at?: HTMLElement): void {
         const box = this.threadEl!.createDiv({ cls: "bevia-chat-reply" });
+        if (at)
+            at.insertAdjacentElement("afterend", box);
         if (r.kind === "unavailable") {
             box.createEl("p", { cls: "bevia-chat-muted", text: r.reason });
             return;
@@ -534,18 +596,23 @@ export class BeviaChatView extends ItemView {
             const asked = question || this.askHistory.filter((t) => t.speaker === "person").slice(-1)[0]?.text || "";
             if (r.multiple) {
                 const picked: typeof r.options = [];
+                const pickedEls: HTMLButtonElement[] = [];
                 const go = box.createEl("button", { text: "Ask", cls: "mod-cta" });
                 go.disabled = true;
+                const buttons: HTMLButtonElement[] = [];
                 for (const o of r.options) {
                     const b = opts.createEl("button", { text: o.label });
+                    buttons.push(b);
                     b.onclick = () => {
                         const at = picked.indexOf(o);
                         if (at >= 0) {
                             picked.splice(at, 1);
+                            pickedEls.splice(at, 1);
                             b.removeClass("mod-cta");
                         }
                         else {
                             picked.push(o);
+                            pickedEls.push(b);
                             b.addClass("mod-cta");
                         }
                         go.disabled = picked.length === 0;
@@ -553,13 +620,17 @@ export class BeviaChatView extends ItemView {
                 }
                 opts.after(go);
                 go.onclick = () => { if (picked.length)
-                    void this.choose(asked, r.id, picked.map((o) => o.value), r.attemptsUsed, picked.map((o) => o.label).join(" and ")); };
+                    void this.choose(asked, r.id, picked.map((o) => o.value), r.attemptsUsed, picked.map((o) => o.label).join(" and "), box, [...pickedEls]); };
+                this.pendingClarify = { question: asked, id: r.id, attemptsUsed: r.attemptsUsed, box, buttons: [...buttons, go] };
             }
             else {
+                const buttons: HTMLButtonElement[] = [];
                 for (const o of r.options) {
                     const b = opts.createEl("button", { text: o.label });
-                    b.onclick = () => void this.choose(asked, r.id, o.value, r.attemptsUsed, o.label);
+                    buttons.push(b);
+                    b.onclick = () => void this.choose(asked, r.id, o.value, r.attemptsUsed, o.label, box, [b]);
                 }
+                this.pendingClarify = { question: asked, id: r.id, attemptsUsed: r.attemptsUsed, box, buttons };
             }
             return;
         }
@@ -569,11 +640,25 @@ export class BeviaChatView extends ItemView {
             box.createEl("p", { cls: "bevia-chat-muted bevia-chat-small", text: GENERAL_LEGEND });
         if (r.reasoning.some((g) => r.text.includes(g)))
             box.createEl("p", { cls: "bevia-chat-muted bevia-chat-small", text: REASONING_LEGEND });
+        if (r.text) {
+            const copy = box.createEl("button", { cls: "bevia-chat-copy", text: "Copy" });
+            copy.onclick = () => {
+                void navigator.clipboard.writeText(r.text).then(() => { copy.setText("Copied"); window.setTimeout(() => copy.setText("Copy"), 1500); }, () => copy.setText("Couldn't copy"));
+            };
+        }
+        if (r.pages && r.pages.length > 0) {
+            const row = box.createDiv({ cls: "bevia-chat-where" });
+            for (const pg of r.pages) {
+                const b = row.createEl("button", { text: pg.name });
+                b.onclick = () => void this.app.workspace.openLinkText(pg.path, "", false);
+            }
+        }
         const asked = question || this.askHistory.filter((t) => t.speaker === "person").slice(-1)[0]?.text || "";
+        if (r.cited.length === 0)
+            return;
         void this.homesOf(r.cited).then((homes) => {
             this.whereToFind(box, asked, r.cited, homes);
-            if (r.cited.length > 0)
-                this.cites(box, r.cited, r.considered, new Map(Object.entries(r.labels)), homes);
+            this.cites(box, r.cited, r.considered, new Map(Object.entries(r.labels)), homes);
             this.scrollToEnd();
         });
     }
@@ -784,6 +869,15 @@ export class BeviaChatView extends ItemView {
                 break;
         }
         return out;
+    }
+    private anchorsOf(f: TFile): string[] {
+        const mc = this.app.metadataCache;
+        const cache = mc.getFileCache(f);
+        const links = [...(cache?.links ?? []), ...(cache?.embeds ?? [])].map((l) => l.link);
+        return pageAnchors({ blocks: Object.keys(cache?.blocks ?? {}), links }, () => links
+            .map((l) => mc.getFirstLinkpathDest(l.split("#")[0], f.path))
+            .filter((t): t is TFile => !!t && t.path.startsWith("Bevia/") && t.path !== f.path)
+            .map((t) => Object.keys(mc.getFileCache(t)?.blocks ?? {})));
     }
     private headingOf(f: TFile): string | null {
         return this.app.metadataCache.getFileCache(f)?.headings?.find((h) => h.level === 1)?.heading ?? null;

@@ -80,6 +80,7 @@ export async function askTurn(args: {
         chosen: unknown;
         attempts_used: number;
     } | null;
+    said?: string;
     lookingAt?: {
         title: string;
         excerpt: string;
@@ -88,15 +89,18 @@ export async function askTurn(args: {
             id: string;
         } | null;
         view?: boolean;
+        anchors?: string[];
     } | null;
+    earlierCited?: string[];
     onCapture?: (state: CaptureState) => void;
 }): Promise<AskReply> {
     const thread = askChatThread(args.chatId);
-    const keep = !args.clarification && args.question.trim().length > 0;
+    const hers = args.said?.trim() || (!args.clarification ? args.question.trim() : "");
+    const keep = hers.length > 0;
     if (keep) {
         args.onCapture?.("saving");
         const at = new Date().toISOString();
-        void captureHers(ASK_CHAT_PLATFORM, thread, args.question, at).then((ok) => args.onCapture?.(ok ? "saved" : "failed"));
+        void captureHers(ASK_CHAT_PLATFORM, thread, hers, at).then((ok) => args.onCapture?.(ok ? "saved" : "failed"));
     }
     let rpc: unknown;
     try {
@@ -109,6 +113,8 @@ export async function askTurn(args: {
                         ...(args.lookingAt ? [{ id: "looking-at", speaker: "bevia" as const, text: lookingAtLine(args.lookingAt) }] : []),
                     ] } } : {}),
             ...(args.clarification ? { clarification_response: args.clarification } : {}),
+            ...(args.lookingAt?.anchors?.length ? { looking_at: { anchors: args.lookingAt.anchors } } : {}),
+            ...(args.earlierCited?.length ? { earlier_cited: { anchors: args.earlierCited } } : {}),
         });
     }
     catch (e) {

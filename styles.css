@@ -1067,6 +1067,9 @@
 .bevia-chat-reply { margin: 0 0 16px; }
 .bevia-chat-reply ol { margin: 4px 0 0; padding-left: 20px; font-size: 13.5px; line-height: 1.45; }
 .bevia-chat-text { margin: 4px 0 0; font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; }
+/* Answers can be highlighted and copied: Obsidian turns text selection off in side panels unless a view turns it on. */
+.bevia-chat-reply, .bevia-chat-reply * { user-select: text; -webkit-user-select: text; }
+.bevia-chat-copy { margin-top: 8px; font-size: 12.5px; }
 .bevia-chat-question { font-weight: 600; }
 .bevia-chat-general { color: var(--text-muted); }
 .bevia-chat-reasoning { color: var(--text-accent); }

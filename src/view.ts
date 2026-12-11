@@ -1,9 +1,10 @@
 import { STILL_READING_LINE, isBeviaCopy } from "./locked-notes";
 import { GRAPH_RECIPES, applyGraphRecipe, currentGraphRecipe } from "./graph-recipes";
-import { FileSystemAdapter, ItemView, TFile, WorkspaceLeaf } from "obsidian";
+import { FileSystemAdapter, FuzzySuggestModal, ItemView, TFile, WorkspaceLeaf, type App } from "obsidian";
 import type BeviaNavigatorPlugin from "./main";
+import type { Made } from "./main";
 import { COPYING_WORLD, worldMarkerPresent } from "./world-view";
-import { PLACES_FOLDER } from "./notebooklm";
+import { BRAINSTORM, IDEAS_FOLDER, PLACES_FOLDER, journalDayOf, stretchOf } from "./notebooklm";
 export const BEVIA_NAVIGATOR_VIEW_TYPE = "bevia-navigator-view";
 const ROOT = "Bevia/";
 const SHOWN = 8;
@@ -141,6 +142,11 @@ export class BeviaNavigatorView extends ItemView {
             return this.renderWorldNote(wrap, active, kind, world);
         if (active.path.startsWith(PLACES_FOLDER))
             return this.renderPlace(wrap, active);
+        if (active.path.startsWith(IDEAS_FOLDER))
+            return this.renderIdea(wrap, active);
+        const day = journalDayOf(active.path);
+        if (day)
+            return this.renderDay(wrap, day);
         if (active.path.startsWith(ROOT))
             return this.renderOverview(wrap, world);
         const sources = this.sourcesOf(active, world);
@@ -284,12 +290,80 @@ export class BeviaNavigatorView extends ItemView {
         const b = parent.createEl("button", { text: "Ask about this", cls: cta ? "mod-cta" : "" });
         b.onclick = () => void this.plugin.askBevia(question);
     }
-    private pageButtons(parent: HTMLElement, question: string, file: TFile, covers = "This page and everything under it on the map"): void {
+    private pageButtons(parent: HTMLElement, question: string, file: TFile, covers = "This page and everything under it on the map", meet = false): void {
         const row = parent.createDiv({ cls: "bevia-nav-actions" });
         this.askButton(row, question);
-        const nb = row.createEl("button", { text: "Make a NotebookLM file" });
-        nb.title = `${covers}, as one file to add to NotebookLM.`;
-        nb.onclick = () => void this.plugin.makeNotebookLMFile(file);
+        const said = this.saidLine(parent);
+        this.fileButton(row, said, "Make a NotebookLM file", `${covers}, as one file to add to NotebookLM.`, () => this.plugin.makeNotebookLMFile(file));
+        if (meet) {
+            const b = row.createEl("button", { text: "Where it meets another area" });
+            b.title = "Pick a second area: one file with what the two share, then both in full.";
+            b.onclick = () => new AreaPicker(this.app, file, this.areasOtherThan(file), (other) => {
+                said.setText("Making the file…");
+                void this.plugin.makeMeetFile(file, other).then((m) => this.showMade(said, m));
+            }).open();
+        }
+    }
+    private saidLine(parent: HTMLElement): HTMLElement {
+        return parent.createDiv({ cls: "bevia-nav-muted bevia-nav-said", attr: { role: "status" } });
+    }
+    private showMade(said: HTMLElement, m: Made): void {
+        said.empty();
+        said.createEl("p", { text: m.said });
+        if (!m.prompts.length)
+            return;
+        said.createEl("p", { text: "To try in NotebookLM:" });
+        for (const p of m.prompts) {
+            const row = said.createDiv({ cls: "bevia-nav-prompt", attr: { style: "display:flex;gap:8px;align-items:flex-start;margin:4px 0" } });
+            row.createSpan({ text: `${p.feature}: ${p.ask}`, attr: { style: "flex:1" } });
+            const b = row.createEl("button", { text: "Copy" });
+            b.title = "Copy this to paste into NotebookLM.";
+            b.onclick = async () => {
+                await navigator.clipboard.writeText(p.ask);
+                b.setText("Copied");
+                window.setTimeout(() => b.setText("Copy"), 1500);
+            };
+        }
+    }
+    private fileButton(row: HTMLElement, said: HTMLElement, text: string, title: string, make: () => Promise<Made>, cta = false): void {
+        const b = row.createEl("button", { text, cls: cta ? "mod-cta" : "" });
+        b.title = title;
+        b.onclick = async () => {
+            b.disabled = true;
+            said.setText("Making the file…");
+            try {
+                this.showMade(said, await make());
+            }
+            finally {
+                b.disabled = false;
+            }
+        };
+    }
+    private brainstormButtons(wrap: HTMLElement, kinds: ReadonlyArray<"ideas" | "threads" | "tensions">): void {
+        const row = wrap.createDiv({ cls: "bevia-nav-actions" });
+        const said = this.saidLine(wrap);
+        for (const k of kinds)
+            this.fileButton(row, said, BRAINSTORM[k].name, BRAINSTORM[k].forLine(""), () => this.plugin.makeBrainstorm(k));
+    }
+    private areasOtherThan(file: TFile): TFile[] {
+        const kinds = ["worldview", "continent", "territory"];
+        return this.app.vault.getMarkdownFiles().filter((f) => f.path !== file.path && kinds.includes(String(this.app.metadataCache.getFileCache(f)?.frontmatter?.type ?? "")));
+    }
+    private renderIdea(wrap: HTMLElement, file: TFile): void {
+        this.eyebrow(wrap, "Idea");
+        wrap.createEl("h3", { text: this.titleOf(file.path) });
+        wrap.createEl("p", { cls: "bevia-nav-muted", text: "Brainstorm with your Ideas in NotebookLM. The file saves to your Downloads folder." });
+        this.brainstormButtons(wrap, ["ideas", "threads"]);
+    }
+    private renderDay(wrap: HTMLElement, day: string): void {
+        this.eyebrow(wrap, "Journal");
+        wrap.createEl("h3", { text: day });
+        wrap.createEl("p", { cls: "bevia-nav-muted", text: "Make a NotebookLM file of your journal around this day." });
+        const row = wrap.createDiv({ cls: "bevia-nav-actions" });
+        const said = this.saidLine(wrap);
+        for (const unit of ["week", "month", "quarter"] as const) {
+            this.fileButton(row, said, `This ${unit}`, `Your journal for ${stretchOf(day, unit).label}.`, () => this.plugin.makeBrainstorm("stretch", { day, unit }));
+        }
     }
     private renderPlace(wrap: HTMLElement, file: TFile): void {
         this.eyebrow(wrap, "Where it came from");
@@ -302,7 +376,7 @@ export class BeviaNavigatorView extends ItemView {
         this.eyebrow(wrap, "Bevia");
         renderChatButton(wrap.createDiv({ cls: "bevia-nav-graph-row" }), this.plugin);
         if (await worldMarkerPresent(this.plugin)) {
-            wrap.createEl("h3", { text: "Copying your World" });
+            wrap.createEl("h3", { text: "Reading your World" });
             wrap.createEl("p", { cls: "bevia-nav-muted", text: COPYING_WORLD });
             return;
         }
@@ -323,8 +397,11 @@ export class BeviaNavigatorView extends ItemView {
             .map(([k, n]) => count(n, k));
         wrap.createEl("p", { cls: "bevia-nav-muted", text: parts.join(" · ") });
         wrap.createEl("p", { cls: "bevia-nav-muted", text: "Open any note to see what Bevia found in it." });
-        const nb = wrap.createDiv({ cls: "bevia-nav-actions" }).createEl("button", { text: "Make a NotebookLM file of my whole World" });
-        nb.onclick = () => void this.plugin.makeWholeWorldNotebookLM();
+        const row = wrap.createDiv({ cls: "bevia-nav-actions" });
+        const said = this.saidLine(wrap);
+        this.fileButton(row, said, "Make a NotebookLM file of my whole World", "Every Worldview with everything under it, as files to add to NotebookLM.", () => this.plugin.makeWholeWorldNotebookLM());
+        wrap.createEl("p", { cls: "bevia-nav-muted", text: "Or a file to brainstorm with:" });
+        this.brainstormButtons(wrap, ["ideas", "threads", "tensions"]);
     }
     private graphRow(wrap: HTMLElement): void {
         renderGraphButtons(wrap, this.plugin);
@@ -381,7 +458,7 @@ export class BeviaNavigatorView extends ItemView {
             this.list(wrap, "Part of", this.ofKind(into, REGION_KINDS, world), world);
             this.list(wrap, "Contains", this.ofKind(out, REGION_KINDS, world), world);
             this.list(wrap, "Understood here", members, world);
-            this.pageButtons(wrap, `What does my World say about "${title}"?`, file);
+            this.pageButtons(wrap, `What does my World say about "${title}"?`, file, undefined, true);
             return;
         }
         if (kind === "source")
@@ -398,4 +475,13 @@ export class BeviaNavigatorView extends ItemView {
             this.list(wrap, "Sits in", this.ofKind(world.into(file.path), REGION_KINDS, world), world);
         this.pageButtons(wrap, `What does my World say about "${title}"?`, file);
     }
+}
+class AreaPicker extends FuzzySuggestModal<TFile> {
+    constructor(app: App, private from: TFile, private areas: TFile[], private chosen: (f: TFile) => void) {
+        super(app);
+        this.setPlaceholder(`Where does "${from.basename}" meet… (type an area's name)`);
+    }
+    getItems(): TFile[] { return this.areas; }
+    getItemText(f: TFile): string { return f.basename; }
+    onChooseItem(f: TFile): void { this.chosen(f); }
 }

@@ -15,6 +15,27 @@ export async function understandingAnchor(id: string): Promise<string> {
     const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id)));
     return `u-${[...bytes.slice(0, 5)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
+export const UNDERSTANDING_ANCHOR = /^u-[0-9a-f]{10}$/;
+export function pageAnchors(own: {
+    blocks: readonly string[];
+    links: readonly string[];
+}, linkedBlocks: () => ReadonlyArray<readonly string[]>): string[] {
+    const out = new Set<string>();
+    for (const b of own.blocks)
+        if (UNDERSTANDING_ANCHOR.test(b))
+            out.add(b);
+    for (const l of own.links) {
+        const m = /#\^(u-[0-9a-f]{10})$/.exec(l);
+        if (m)
+            out.add(m[1]);
+    }
+    if (out.size === 0)
+        for (const bs of linkedBlocks())
+            for (const b of bs)
+                if (UNDERSTANDING_ANCHOR.test(b))
+                    out.add(b);
+    return [...out];
+}
 export const STILL_READING_LINE = "Obsidian is still reading your vault. The graphs will work when it finishes.";
 export const READING_BURST = { notes: 40, withinMs: 3000, startupMs: 15000 } as const;
 export function stillReading(s: {

@@ -4,7 +4,7 @@ import { addChatAction, renderChatButton } from "./view";
 import { ATTRIBUTION_PARTS, attributionCountsFrom, attributionShares } from "./attribution-graph";
 export const BEVIA_WORLD_VIEW_TYPE = "bevia-world-tree";
 const LEVELS = { worldview: "Bevia/World/Worldviews/", continent: "Bevia/World/Continents/", territory: "Bevia/World/Territories/" } as const;
-export const COPYING_WORLD = "Bevia is copying your World into this vault. It appears here within a minute of each change.";
+export const COPYING_WORLD = "Bevia is still reading what you added. Your World appears here as soon as it understands the first things, then updates within a minute of each change.";
 export async function worldMarkerPresent(plugin: BeviaNavigatorPlugin): Promise<boolean> {
     try {
         return await plugin.app.vault.adapter.exists("Bevia/.bevia-world.json");

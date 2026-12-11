@@ -111,6 +111,10 @@ export type AskReply = {
     askBack: string | null;
     gaps: string[];
     model?: string;
+    pages?: Array<{
+        name: string;
+        path: string;
+    }>;
 } | {
     kind: "clarify";
     question: string;
@@ -143,7 +147,7 @@ function citedOf(p: Record<string, unknown>): {
     } | undefined)?.sentences ?? [])
         .flatMap((s): unknown[] => (Array.isArray(s.rows) ? (s.rows as unknown[]) : []))
         .map(Number));
-    const usedOnes = used.size > 0 ? all.filter((c) => used.has(Number(c.index))) : all;
+    const usedOnes = all.filter((c) => used.has(Number(c.index)));
     const cited = [...new Set(usedOnes.map((c) => (typeof c.id === "string" ? c.id : null)).filter((x): x is string => !!x))];
     const labels: Record<string, string> = {};
     for (const c of usedOnes) {
@@ -159,6 +163,11 @@ export function askReplyOf(rpc: unknown): AskReply {
     if (out.kind !== "ok")
         return { kind: "unavailable", reason: reasonOf(out.reason) };
     const p = out.payload;
+    const refusal = p.ai_refusal as {
+        line?: unknown;
+    } | undefined;
+    if (refusal && typeof refusal.line === "string" && refusal.line.trim())
+        return { kind: "unavailable", reason: refusal.line.trim() };
     const cl = p.clarification as Record<string, unknown> | undefined;
     if (p.posture === "clarify" && cl && typeof cl === "object") {
         const choices = Array.isArray(cl.choices) ? (cl.choices as Array<{
@@ -179,6 +188,15 @@ export function askReplyOf(rpc: unknown): AskReply {
     }
     const plain = typeof p.answer_plain === "string" ? p.answer_plain.trim() : "";
     const md = typeof p.answer_md === "string" ? p.answer_md.trim() : "";
+    const ov = p.world_overview as {
+        worldviews?: Array<{
+            name?: unknown;
+            page?: unknown;
+        }>;
+        made_of?: unknown;
+    } | undefined;
+    const madeOf = ov ? stringsOf(ov.made_of) : [];
+    const pages = ov && Array.isArray(ov.worldviews) ? ov.worldviews.filter((w) => typeof w.name === "string" && typeof w.page === "string").map((w) => ({ name: w.name as string, path: (w.page as string).replace(/\.md$/, "") })) : [];
     const general = stringsOf(p.general_said).length > 0 ? stringsOf(p.general_said) : stringsOf((p.answer_prose as {
         general?: unknown;
     } | undefined)?.general);
@@ -192,12 +210,13 @@ export function askReplyOf(rpc: unknown): AskReply {
     const prose = proseLines.length > 0 ? [proseLines.join(" "), reasoning.join(" "), general.join(" ")].filter(Boolean).join("\n\n") : "";
     return {
         kind: "answer",
-        text: prose || plain || md,
+        text: [prose || plain || md, madeOf.length > 0 ? `What your World is made of:\n${madeOf.map((x) => `- ${x}`).join("\n")}` : ""].filter(Boolean).join("\n\n"),
         general,
         reasoning,
         ...citedOf(p),
         askBack,
         gaps: stringsOf(p.honest_gaps),
+        ...(pages.length > 0 ? { pages } : {}),
         ...(typeof p.writer_model === "string" && p.writer_model.trim() ? { model: p.writer_model.trim() } : {}),
     };
 }

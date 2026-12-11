@@ -9,7 +9,7 @@ import { BEVIA_ASK_VIEW_TYPE, BeviaChatView, } from "./ask-view";
 import { GRAPH_RECIPES, applyGraphRecipe } from "./graph-recipes";
 import { autoPairWithLocalEngine, checkLocalLink, requestVaultRead, setLocalRouting, setOwnVaultAllow, type OwnVaultClaim, type VaultReadOutcome } from "./local";
 import { engineAnswers, findRunningBevia, vaultWorld } from "./discover";
-import { NOTEBOOKLM_FOLDER, notebookFile, notebookFileName, pagesUnder, wholeWorldFiles, wholeWorldGroups } from "./notebooklm";
+import { BRAINSTORM, NOTEBOOKLM_FOLDER, brainstormFiles, brainstormPaths, meetFile, newestJournalDay, notebookFile, notebookFileName, pageBrainstormKind, pagesUnder, starterPrompts, stretchOf, wholeWorldFiles, wholeWorldGroups, type NotebookPage, type StarterPrompt, type StretchUnit, type WholeWorldBrainstorm } from "./notebooklm";
 import { BeviaNavigatorSettingTab, DEFAULT_SETTINGS, type BeviaNavigatorSettings, } from "./settings";
 const FRONT_PAGE = "Bevia/Your World.md";
 export default class BeviaNavigatorPlugin extends Plugin {
@@ -83,13 +83,13 @@ export default class BeviaNavigatorPlugin extends Plugin {
                 return;
             menu.addItem((i) => i.setTitle("Show in the graph").setIcon("git-fork").onClick(() => void showInGraph(this, file.path)));
             if (file.path.startsWith("Bevia/"))
-                menu.addItem((i) => i.setTitle("Make a NotebookLM file").setIcon("file-output").onClick(() => void this.makeNotebookLMFile(file)));
+                menu.addItem((i) => i.setTitle("Make a NotebookLM file").setIcon("file-output").onClick(async () => { new Notice((await this.makeNotebookLMFile(file)).said, 15000); }));
         }));
         this.registerEvent(this.app.workspace.on("editor-menu", (menu, _editor, view) => {
             const file = view.file;
             if (!file || file.extension !== "md" || !file.path.startsWith("Bevia/"))
                 return;
-            menu.addItem((i) => i.setTitle("Make a NotebookLM file").setIcon("file-output").onClick(() => void this.makeNotebookLMFile(file)));
+            menu.addItem((i) => i.setTitle("Make a NotebookLM file").setIcon("file-output").onClick(async () => { new Notice((await this.makeNotebookLMFile(file)).said, 15000); }));
             menu.addItem((i) => i.setTitle("Show in the graph").setIcon("git-fork").onClick(() => void showInGraph(this, file.path)));
         }));
         this.registerDomEvent(document, "contextmenu", (evt: MouseEvent) => {
@@ -109,7 +109,7 @@ export default class BeviaNavigatorPlugin extends Plugin {
             const chosen = window.getSelection()?.toString() ?? "";
             if (chosen.trim())
                 menu.addItem((i) => i.setTitle("Copy").setIcon("copy").onClick(() => void navigator.clipboard.writeText(chosen)));
-            menu.addItem((i) => i.setTitle("Make a NotebookLM file").setIcon("file-output").onClick(() => void this.makeNotebookLMFile(page)));
+            menu.addItem((i) => i.setTitle("Make a NotebookLM file").setIcon("file-output").onClick(async () => { new Notice((await this.makeNotebookLMFile(page)).said, 15000); }));
             menu.addItem((i) => i.setTitle("Show in the graph").setIcon("git-fork").onClick(() => void showInGraph(this, page.path)));
             menu.showAtMouseEvent(evt);
         });
@@ -121,15 +121,21 @@ export default class BeviaNavigatorPlugin extends Plugin {
                 if (!file || file.extension !== "md" || !file.path.startsWith("Bevia/"))
                     return false;
                 if (!checking)
-                    void this.makeNotebookLMFile(file);
+                    void this.makeNotebookLMFile(file).then((m) => new Notice(m.said, 15000));
                 return true;
             },
         });
         this.addCommand({
             id: "bevia-notebooklm-whole-world",
             name: "Make a NotebookLM file of my whole World",
-            callback: () => void this.makeWholeWorldNotebookLM(),
+            callback: async () => { new Notice((await this.makeWholeWorldNotebookLM()).said, 15000); },
         });
+        for (const kind of ["ideas", "threads", "tensions"] as const) {
+            this.addCommand({ id: `bevia-notebooklm-${kind}`, name: `Make a NotebookLM file: ${BRAINSTORM[kind].name}`, callback: async () => { new Notice((await this.makeBrainstorm(kind)).said, 15000); } });
+        }
+        for (const unit of ["week", "month", "quarter"] as const) {
+            this.addCommand({ id: `bevia-notebooklm-journal-${unit}`, name: `Make a NotebookLM file of my journal: this ${unit}`, callback: async () => { new Notice((await this.makeBrainstorm("stretch", { unit })).said, 15000); } });
+        }
         if (!this.settings.worldTreeShown) {
             this.app.workspace.onLayoutReady(async () => {
                 await this.openSidebarView(BEVIA_WORLD_VIEW_TYPE);
@@ -386,21 +392,13 @@ export default class BeviaNavigatorPlugin extends Plugin {
             console.warn("[Bevia] could not restore new-note location:", e);
         }
     }
-    async makeWholeWorldNotebookLM(): Promise<void> {
-        const { vault, metadataCache } = this.app;
-        const linksOf = (path: string): string[] => {
-            const links = metadataCache.getCache(path)?.links ?? [];
-            return links.map((l) => metadataCache.getFirstLinkpathDest(l.link, path)?.path).filter((p): p is string => !!p);
-        };
+    async makeWholeWorldNotebookLM(): Promise<Made> {
+        const { vault } = this.app;
         const titleOf = (path: string) => path.split("/").pop()!.replace(/\.md$/, "");
-        const notice = new Notice("Making your whole World into a NotebookLM file…", 0);
         try {
-            const groups = wholeWorldGroups(vault.getMarkdownFiles().map((f) => f.path), linksOf, titleOf);
-            if (!groups.length) {
-                notice.hide();
-                new Notice("Your World has no map yet, so there is nothing to put in the file.");
-                return;
-            }
+            const groups = wholeWorldGroups(vault.getMarkdownFiles().map((f) => f.path), this.linksOf, titleOf);
+            if (!groups.length)
+                return said("Your World has no map yet, so there is nothing to put in the file.");
             const read: Array<{
                 title: string;
                 pages: Array<{
@@ -408,60 +406,80 @@ export default class BeviaNavigatorPlugin extends Plugin {
                     markdown: string;
                 }>;
             }> = [];
-            for (const g of groups) {
-                const pages: Array<{
-                    title: string;
-                    markdown: string;
-                }> = [];
-                for (const p of g.paths) {
-                    const f = vault.getAbstractFileByPath(p);
-                    if (f instanceof TFile)
-                        pages.push({ title: f.basename, markdown: await vault.cachedRead(f) });
-                }
-                read.push({ title: g.title, pages });
-            }
-            const world = vault.getName().replace(/^Bevia Vault\s*[—-]\s*/, "") || null;
-            const files = wholeWorldFiles({ world, madeOn: new Date().toISOString().slice(0, 10), groups: read });
+            for (const g of groups)
+                read.push({ title: g.title, pages: await this.readPages(g.paths) });
+            const files = wholeWorldFiles({ world: this.worldName(), groups: read });
             const where = await this.saveForNotebookLM(files);
-            notice.hide();
-            new Notice(files.length === 1
+            return said(files.length === 1
                 ? `Saved "${files[0].name}" ${where}. Add it to a notebook in NotebookLM as a source.`
-                : `Your World is too big for one NotebookLM source, so it is ${files.length} files ${where}. Add them all to the same notebook.`, 15000);
+                : `Your World is too big for one NotebookLM source, so it is ${files.length} files ${where}. Add them all to the same notebook.`);
         }
         catch (e) {
-            notice.hide();
-            new Notice(`Couldn't make the NotebookLM file: ${(e as Error).message}`);
+            return said(`Couldn't make the NotebookLM file: ${(e as Error).message}`);
         }
     }
-    async makeNotebookLMFile(file: TFile): Promise<void> {
-        const { vault, metadataCache } = this.app;
-        const linksOf = (path: string): string[] => {
-            const links = metadataCache.getCache(path)?.links ?? [];
-            return links.map((l) => metadataCache.getFirstLinkpathDest(l.link, path)?.path).filter((p): p is string => !!p);
-        };
-        const paths = pagesUnder(file.path, linksOf);
-        const pages: Array<{
-            title: string;
-            markdown: string;
-        }> = [];
-        for (const p of paths) {
-            const f = vault.getAbstractFileByPath(p);
-            if (f instanceof TFile)
-                pages.push({ title: f.basename, markdown: await vault.cachedRead(f) });
+    async makeBrainstorm(kind: WholeWorldBrainstorm, stretch?: {
+        day?: string;
+        unit: StretchUnit;
+    }): Promise<Made> {
+        const { vault } = this.app;
+        try {
+            const all = vault.getMarkdownFiles().map((f) => f.path);
+            const day = stretch?.day || newestJournalDay(all);
+            const s = kind === "stretch" && day ? { day, unit: stretch?.unit ?? "week" } : undefined;
+            const files = brainstormFiles({ kind, world: this.worldName(), pages: await this.readPages(brainstormPaths(kind, all, s)), stretch: s });
+            if (!files.length)
+                return said(NOTHING_YET[kind](s ? stretchOf(s.day, s.unit).label : ""));
+            const where = await this.saveForNotebookLM(files);
+            return said(files.length === 1
+                ? `Saved "${files[0].name}" ${where}. Add it to a notebook in NotebookLM as a source.`
+                : `It is too big for one NotebookLM source, so it is ${files.length} files ${where}. Add them all to the same notebook.`, starterPrompts(kind, s ? stretchOf(s.day, s.unit).label : ""));
         }
-        const world = vault.getName().replace(/^Bevia Vault\s*[—-]\s*/, "") || null;
-        const text = notebookFile({ title: file.basename, world, madeOn: new Date().toISOString().slice(0, 10), pages });
+        catch (e) {
+            return said(`Couldn't make the NotebookLM file: ${(e as Error).message}`);
+        }
+    }
+    async makeMeetFile(a: TFile, b: TFile): Promise<Made> {
+        try {
+            const side = async (f: TFile) => ({ title: f.basename, pages: await this.readPages(pagesUnder(f.path, this.linksOf)) });
+            const file = meetFile({ world: this.worldName(), a: await side(a), b: await side(b) });
+            const where = await this.saveForNotebookLM([file]);
+            return said(`Saved "${file.name}" ${where}. Add it to a notebook in NotebookLM as a source.`, starterPrompts("meet", `${a.basename} and ${b.basename}`));
+        }
+        catch (e) {
+            return said(`Couldn't make the NotebookLM file: ${(e as Error).message}`);
+        }
+    }
+    async makeNotebookLMFile(file: TFile): Promise<Made> {
+        const pages = await this.readPages(pagesUnder(file.path, this.linksOf));
+        const text = notebookFile({ title: file.basename, pages });
         const name = notebookFileName(file.basename);
         let where: string;
         try {
             where = await this.saveForNotebookLM([{ name, text }]);
         }
         catch (e) {
-            new Notice(`Couldn't save the NotebookLM file: ${e instanceof Error ? e.message : String(e)}`);
-            return;
+            return said(`Couldn't save the NotebookLM file: ${e instanceof Error ? e.message : String(e)}`);
         }
         const n = pages.length;
-        new Notice(`Saved "${name}" ${where} (${n} page${n === 1 ? "" : "s"}). Add it to a notebook in NotebookLM as a source.`, 15000);
+        return said(`Saved "${name}" ${where} (${n} page${n === 1 ? "" : "s"}). Add it to a notebook in NotebookLM as a source.`, starterPrompts(pageBrainstormKind(file.path), file.basename));
+    }
+    linksOf = (path: string): string[] => {
+        const { metadataCache } = this.app;
+        const links = metadataCache.getCache(path)?.links ?? [];
+        return links.map((l) => metadataCache.getFirstLinkpathDest(l.link, path)?.path).filter((p): p is string => !!p);
+    };
+    async readPages(paths: readonly string[]): Promise<NotebookPage[]> {
+        const out: NotebookPage[] = [];
+        for (const p of paths) {
+            const f = this.app.vault.getAbstractFileByPath(p);
+            if (f instanceof TFile)
+                out.push({ path: f.path, title: f.basename, markdown: await this.app.vault.cachedRead(f) });
+        }
+        return out;
+    }
+    worldName(): string | null {
+        return this.app.vault.getName().replace(/^Bevia Vault\s*[—-]\s*/, "") || null;
     }
     async saveForNotebookLM(files: ReadonlyArray<{
         name: string;
@@ -657,3 +675,14 @@ export default class BeviaNavigatorPlugin extends Plugin {
         return true;
     }
 }
+export interface Made {
+    said: string;
+    prompts: StarterPrompt[];
+}
+const said = (text: string, prompts: StarterPrompt[] = []): Made => ({ said: text, prompts });
+const NOTHING_YET: Record<WholeWorldBrainstorm, (label: string) => string> = {
+    ideas: () => "Your notebook has no Ideas yet, so there is nothing to put in the file.",
+    threads: () => "Your notebook shows no unfinished threads yet, so there is nothing to put in the file.",
+    tensions: () => "Your notebook shows no tensions yet, so there is nothing to put in the file.",
+    stretch: (label) => (label ? `Your journal has no days in ${label}, so there is nothing to put in the file.` : "Your journal has no days yet, so there is nothing to put in the file."),
+};
