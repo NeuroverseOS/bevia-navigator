@@ -265,6 +265,26 @@ export interface SourcedItem {
     said: string;
     source: string | null;
     date: string | null;
+    saidBy?: string | null;
+    speakerGroup?: string | null;
+    basis?: string | null;
+}
+export function whoseWords(it: Pick<SourcedItem, "saidBy" | "speakerGroup" | "basis">): string | null {
+    const folder = it.basis === "folder_default";
+    switch (it.speakerGroup) {
+        case "her": return "your words";
+        case "her_with_ai": return "you with an AI";
+        case "her_folder": return "from your files";
+        case "her_story": return folder ? "a story in your files" : "your story";
+        case "ai": return "an AI's reply";
+        case "others": {
+            if (it.basis !== "recorded_speaker" || !it.saidBy)
+                return null;
+            const names = it.saidBy.split(", ").map((n) => n.replace(/\s*\([^)]*\)\s*$/, "").trim()).filter(Boolean);
+            return names.length > 0 ? [...new Set(names)].join(", ") : null;
+        }
+        default: return null;
+    }
 }
 export type CheckReply = {
     kind: "check";
@@ -290,7 +310,10 @@ function itemsOf(v: unknown): SourcedItem[] {
         .map((x) => ({
         said: (x.said as string).trim(),
         source: typeof x.source === "string" && x.source.trim() ? x.source.trim() : null,
-        date: typeof x.date === "string" && x.date.trim() ? x.date.trim() : null,
+        date: typeof x.own_date === "string" && x.own_date.trim() ? x.own_date.trim() : typeof x.date === "string" && x.date.trim() ? x.date.trim() : null,
+        saidBy: typeof x.said_by === "string" && x.said_by.trim() ? x.said_by.trim() : null,
+        speakerGroup: typeof x.speaker_group === "string" && x.speaker_group ? x.speaker_group : null,
+        basis: typeof x.basis === "string" && x.basis ? x.basis : null,
     }));
 }
 function disagreementsOf(v: unknown): Array<{

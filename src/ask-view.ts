@@ -3,7 +3,7 @@ import type BeviaNavigatorPlugin from "./main";
 import { askTurn, beviaStatus, checkClaim, coachTurn, coachWords, keepNote, KEEP_NAME_PLACEHOLDER, KEEP_WHO, type KeepWho, type AskReply, type CaptureState, type ChatTurn, type CheckReply, type CoachReply, LOOKING_AT_VIEW_EXCERPT, } from "./chat-client";
 import { isBeviaCopy, pageAnchors, understandingAnchor } from "./locked-notes";
 import { GRAPH_RECIPES, currentGraphRecipe } from "./graph-recipes";
-import { keepLine, noteForSource, sourceAndDate, statusLine, type SourcedItem } from "./mcp-replies";
+import { keepLine, noteForSource, sourceAndDate, statusLine, whoseWords, type SourcedItem } from "./mcp-replies";
 export const BEVIA_ASK_VIEW_TYPE = "bevia-ask-view";
 type Mode = "ask" | "coach";
 export const ASK_CAN_ANSWER_NOTEBOOK = "I can answer broad questions about your World; open a page and ask about it to go deeper.";
@@ -769,11 +769,14 @@ export class BeviaChatView extends ItemView {
         name: string;
     }>): void {
         li.appendText(it.said);
+        const whose = whoseWords(it);
+        if (whose)
+            li.createSpan({ cls: "bevia-chat-muted", text: ` — ${whose}` });
         const where = sourceAndDate(it);
         if (!where)
             return;
         const meta = li.createSpan({ cls: "bevia-chat-muted" });
-        meta.appendText(" — ");
+        meta.appendText(whose ? " · " : " — ");
         const path = noteForSource(it.source, notes);
         const file = path ? this.app.vault.getAbstractFileByPath(path) : null;
         if (file instanceof TFile && it.source) {
