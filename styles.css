@@ -1206,3 +1206,17 @@
   overflow: hidden;
 }
 
+
+/* ASK CARDS (ask-cards/v1, 12-17): Ask reads like a search page. The box sits on top; each question is its own card with
+   the question as its title; the newest is first; earlier ones fold to their question and open when pressed. */
+.bevia-chat-composer.is-top { border-top: none; border-bottom: 1px solid var(--background-modifier-border); }
+.bevia-ask-hint { margin: -2px 0 0; font-size: var(--font-ui-smaller); color: var(--text-faint); }
+.bevia-ask-card { border: 1px solid var(--background-modifier-border); border-radius: 10px; padding: 10px 12px; margin: 0 0 10px; }
+.bevia-ask-card > .bevia-ask-q { margin: 0 0 6px; font-weight: var(--font-semibold); }
+.bevia-ask-card .bevia-chat-reply { margin: 0; padding: 0; background: none; border: none; }
+.bevia-ask-earlier-label { margin: 14px 0 2px; font-size: var(--font-ui-smaller); color: var(--text-faint); }
+.bevia-ask-card.is-earlier { border: none; border-top: 1px solid var(--background-modifier-border); border-radius: 0; padding: 6px 0; margin: 0; }
+.bevia-ask-card.is-earlier > .bevia-ask-q { margin: 0; font-weight: normal; color: var(--text-muted); cursor: pointer; }
+.bevia-ask-card.is-earlier > .bevia-ask-q::before { content: "› "; }
+.bevia-ask-card.is-earlier:not(.is-open) > :not(.bevia-ask-q) { display: none; }
+.bevia-ask-card.is-earlier.is-open > .bevia-ask-q { color: var(--text-normal); }

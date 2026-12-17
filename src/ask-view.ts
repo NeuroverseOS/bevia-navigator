@@ -6,7 +6,7 @@ import { GRAPH_RECIPES, currentGraphRecipe } from "./graph-recipes";
 import { keepLine, noteForSource, sourceAndDate, statusLine, whoseWords, type SourcedItem } from "./mcp-replies";
 export const BEVIA_ASK_VIEW_TYPE = "bevia-ask-view";
 type Mode = "ask" | "coach";
-export const ASK_CAN_ANSWER_NOTEBOOK = "I can answer broad questions about your World; open a page and ask about it to go deeper.";
+export const ASK_CAN_ANSWER_NOTEBOOK = "I answer one question at a time from your World. Open a page and ask about it to go deeper. To talk it through, use your own AI app connected to Bevia.";
 const GENERAL_LEGEND = "Grey sentences are general knowledge, not from your World.";
 const REASONING_LEGEND = "Blue sentences are Bevia's reasoning from what it found, not something your World says.";
 const SHOWN_CITES = 6;
@@ -17,7 +17,7 @@ export class BeviaChatView extends ItemView {
     private askChat = newId();
     private coachChat = newId();
     private askHistory: ChatTurn[] = [];
-    private earlierCited: string[] = [];
+    private card: HTMLElement | null = null;
     private coachHistory: Array<{
         speaker: "her" | "coach";
         text: string;
@@ -153,7 +153,7 @@ export class BeviaChatView extends ItemView {
             const b = tabs.createEl("button", { text: m === "ask" ? "Ask" : "Coach", cls: m === this.mode ? "bevia-chat-tab is-active" : "bevia-chat-tab" });
             b.onclick = () => this.switchMode(m);
         }
-        const fresh = header.createEl("button", { text: "New chat", cls: "bevia-chat-new" });
+        const fresh = header.createEl("button", { text: this.mode === "ask" ? "Clear" : "New conversation", cls: "bevia-chat-new" });
         fresh.onclick = () => this.newChat();
         this.statusEl = root.createEl("p", { cls: "bevia-chat-status bevia-chat-muted bevia-chat-small", text: this.statusText });
         this.lookingEl = root.createDiv({ cls: "bevia-chat-looking bevia-chat-small" });
@@ -175,7 +175,7 @@ export class BeviaChatView extends ItemView {
         this.saved[this.mode] = this.threadEl;
         const composer = root.createDiv({ cls: "bevia-chat-composer" });
         this.inputEl = composer.createEl("textarea", {
-            attr: { rows: "2", placeholder: this.mode === "ask" ? "Ask about your World…" : "Talk it through with Coach…" },
+            attr: { rows: "2", placeholder: this.mode === "ask" ? "Ask a new question about your World" : "Talk it through with Coach…" },
         });
         const actions = composer.createDiv({ cls: "bevia-chat-actions" });
         this.sendEl = actions.createEl("button", { text: this.mode === "ask" ? "Ask" : "Send", cls: "mod-cta" });
@@ -191,6 +191,11 @@ export class BeviaChatView extends ItemView {
                     this.inputEl.value = "";
                 void this.keep(text);
             };
+        }
+        if (this.mode === "ask") {
+            composer.createEl("p", { cls: "bevia-ask-hint", text: "Each question starts fresh." });
+            root.insertBefore(composer, this.threadEl);
+            composer.addClass("is-top");
         }
         this.inputEl.addEventListener("keydown", (ev) => {
             if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
@@ -289,13 +294,6 @@ export class BeviaChatView extends ItemView {
             use.onclick = () => { this.lookingAt = offer; this.lookingView = null; this.offered = null; this.drawLooking(); };
         }
     }
-    private async earlierAnchors(): Promise<string[]> {
-        return Promise.all(this.earlierCited.map((id) => understandingAnchor(id)));
-    }
-    private keepCited(reply: AskReply): void {
-        if (reply.kind === "answer" && reply.cited.length > 0)
-            this.earlierCited = [...reply.cited];
-    }
     private async lookingAtNow(): Promise<{
         title: string;
         excerpt: string;
@@ -369,7 +367,7 @@ export class BeviaChatView extends ItemView {
         if (this.mode === "ask") {
             this.askChat = newId();
             this.askHistory = [];
-            this.earlierCited = [];
+            this.card = null;
             if (this.offeredView) {
                 this.lookingView = this.offeredView;
                 this.lookingAt = null;
@@ -424,9 +422,8 @@ export class BeviaChatView extends ItemView {
         const wait = pending ? this.appendWaitingAfter("Bevia is looking…", savedEl) : this.appendWaiting(this.mode === "ask" ? "Bevia is looking…" : "Coach is thinking…");
         try {
             if (pending) {
-                const reply = await askTurn({ chatId: this.askChat, question: pending.question, said: text, history: this.askHistory, lookingAt: await this.lookingAtNow(), earlierCited: await this.earlierAnchors(), clarification: { answers: pending.id, chosen: { kind: "referent", label: text }, attempts_used: pending.attemptsUsed }, onCapture });
+                const reply = await askTurn({ chatId: this.askChat, question: pending.question, said: text, lookingAt: await this.lookingAtNow(), clarification: { answers: pending.id, chosen: { kind: "referent", label: text }, attempts_used: pending.attemptsUsed }, onCapture });
                 wait.remove();
-                this.keepCited(reply);
                 this.askHistory.push({ speaker: "person", text });
                 if (reply.kind === "answer" && reply.text)
                     this.askHistory.push({ speaker: "bevia", text: reply.text });
@@ -435,9 +432,8 @@ export class BeviaChatView extends ItemView {
                     void this.refreshStatus();
             }
             else if (this.mode === "ask") {
-                const reply = await askTurn({ chatId: this.askChat, question: text, history: this.askHistory, lookingAt: await this.lookingAtNow(), earlierCited: await this.earlierAnchors(), onCapture });
+                const reply = await askTurn({ chatId: this.askChat, question: text, lookingAt: await this.lookingAtNow(), onCapture });
                 wait.remove();
-                this.keepCited(reply);
                 this.askHistory.push({ speaker: "person", text });
                 if (reply.kind === "answer" && reply.text)
                     this.askHistory.push({ speaker: "bevia", text: reply.text });
@@ -472,9 +468,8 @@ export class BeviaChatView extends ItemView {
         mine.querySelector(".bevia-chat-saved")?.remove();
         const wait = this.appendWaitingAfter("Bevia is looking…", mine);
         try {
-            const reply = await askTurn({ chatId: this.askChat, question, history: this.askHistory, lookingAt: await this.lookingAtNow(), earlierCited: await this.earlierAnchors(), clarification: { answers, chosen, attempts_used: attemptsUsed } });
+            const reply = await askTurn({ chatId: this.askChat, question, lookingAt: await this.lookingAtNow(), clarification: { answers, chosen, attempts_used: attemptsUsed } });
             wait.remove();
-            this.keepCited(reply);
             if (reply.kind === "answer" && reply.text)
                 this.askHistory.push({ speaker: "bevia", text: reply.text });
             this.appendAsk(reply, question, mine);
@@ -550,7 +545,7 @@ export class BeviaChatView extends ItemView {
             this.pendingClarify = null;
     }
     private appendMineAfter(text: string, at: HTMLElement): HTMLElement {
-        const box = this.appendMine(text);
+        const box = this.bubble(text);
         at.insertAdjacentElement("afterend", box);
         return box;
     }
@@ -560,6 +555,29 @@ export class BeviaChatView extends ItemView {
         return el;
     }
     private appendMine(text: string): HTMLElement {
+        if (this.mode === "ask")
+            return this.newCard(text);
+        return this.bubble(text);
+    }
+    private newCard(text: string): HTMLElement {
+        const t = this.threadEl!;
+        t.querySelector(".bevia-ask-earlier-label")?.remove();
+        const earlier = Array.from(t.querySelectorAll<HTMLElement>(".bevia-ask-card"));
+        for (const c of earlier)
+            c.addClass("is-earlier");
+        const card = createDiv({ cls: "bevia-ask-card" });
+        const q = card.createEl("p", { cls: "bevia-ask-q", text });
+        q.onclick = () => { if (card.hasClass("is-earlier"))
+            card.toggleClass("is-open", !card.hasClass("is-open")); };
+        card.createSpan({ cls: "bevia-chat-saved" });
+        t.prepend(card);
+        if (earlier.length > 0)
+            card.insertAdjacentElement("afterend", createDiv({ cls: "bevia-ask-earlier-label", text: "Earlier questions" }));
+        this.card = card;
+        this.scrollToEnd();
+        return card;
+    }
+    private bubble(text: string): HTMLElement {
         const box = this.threadEl!.createDiv({ cls: "bevia-chat-mine" });
         box.createEl("p", { text });
         box.createSpan({ cls: "bevia-chat-saved" });
@@ -574,7 +592,7 @@ export class BeviaChatView extends ItemView {
         el.toggleClass("is-failed", s === "failed");
     }
     private appendWaiting(text: string): HTMLElement {
-        const el = this.threadEl!.createEl("p", { cls: "bevia-chat-muted", text });
+        const el = (this.mode === "ask" && this.card ? this.card : this.threadEl!).createEl("p", { cls: "bevia-chat-muted", text });
         this.scrollToEnd();
         return el;
     }
@@ -582,7 +600,7 @@ export class BeviaChatView extends ItemView {
         parent.createDiv({ cls: "bevia-label", text });
     }
     private appendAsk(r: AskReply, question = "", at?: HTMLElement): void {
-        const box = this.threadEl!.createDiv({ cls: "bevia-chat-reply" });
+        const box = (!at && this.card ? this.card : this.threadEl!).createDiv({ cls: "bevia-chat-reply" });
         if (at)
             at.insertAdjacentElement("afterend", box);
         if (r.kind === "unavailable") {
@@ -896,6 +914,6 @@ export class BeviaChatView extends ItemView {
     private scrollToEnd(): void {
         const t = this.threadEl;
         if (t)
-            window.requestAnimationFrame(() => (t.scrollTop = t.scrollHeight));
+            window.requestAnimationFrame(() => (t.scrollTop = this.mode === "ask" ? 0 : t.scrollHeight));
     }
 }

@@ -36,15 +36,18 @@ field it can send is listed at https://bevia.co/privacy.
   understood in it, who and what it names, and where it sits. Open a
   Bevia note and see where it came from. Read entirely from the files
   already in your vault, so it works even when the engine is off.
-- **Bevia Chat: Ask and Coach** — chat with your World in Obsidian's
-  sidebar (the Bevia app has no chat of its own; your AI apps can also
-  ask over MCP). Ask answers from your World; anything about you
-  or your World links to the understanding it rests on, and general
-  knowledge shows in grey. Coach helps you think something through, one
-  question at a time, with an optional goal. Both chats are kept in your
-  World and read like any conversation. A line at the top says whether
-  Bevia is open and which World. "Ask about this note" and "Ask about
-  the selected text" are in the command palette.
+- **Bevia Chat: Ask and Coach** — ask your World a question in Obsidian's
+  sidebar. Ask answers one question at a time: Bevia searches your World,
+  writes what it found in plain words, and shows where each part came
+  from. Each question stands on its own; it is not a running conversation.
+  To talk something through with an AI that remembers the conversation,
+  connect your own AI app (Claude, ChatGPT, Cursor and others) to Bevia
+  over MCP: it can ask Bevia for researched answers or explore your World
+  itself. Coach helps you think something through, one question at a time,
+  with an optional goal. Both chats are kept in your World and read like
+  any conversation. A line at the top says whether Bevia is open and which
+  World. "Ask about this note" and "Ask about the selected text" are in the
+  command palette.
 - **Check and Keep** — select a sentence and run "Check the selected
   text" to see what in your World backs it up, what pushes back, and
   what it says nothing about, each with its source. "Keep the selected

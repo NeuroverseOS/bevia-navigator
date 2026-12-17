@@ -74,7 +74,6 @@ export async function checkClaim(claim: string): Promise<CheckReply> {
 export async function askTurn(args: {
     chatId: string;
     question: string;
-    history: ChatTurn[];
     clarification?: {
         answers: string;
         chosen: unknown;
@@ -91,7 +90,6 @@ export async function askTurn(args: {
         view?: boolean;
         anchors?: string[];
     } | null;
-    earlierCited?: string[];
     onCapture?: (state: CaptureState) => void;
 }): Promise<AskReply> {
     const thread = askChatThread(args.chatId);
@@ -108,13 +106,9 @@ export async function askTurn(args: {
             question: args.question,
             mode: "narrated",
             conversation_id: thread,
-            ...((args.history.length || args.lookingAt) ? { conversation: { turns: [
-                        ...args.history.map((t, i) => ({ id: `${t.speaker[0]}${i}`, speaker: t.speaker, text: t.text })),
-                        ...(args.lookingAt ? [{ id: "looking-at", speaker: "bevia" as const, text: lookingAtLine(args.lookingAt) }] : []),
-                    ] } } : {}),
+            ...(args.lookingAt ? { conversation: { turns: [{ id: "looking-at", speaker: "bevia" as const, text: lookingAtLine(args.lookingAt) }] } } : {}),
             ...(args.clarification ? { clarification_response: args.clarification } : {}),
             ...(args.lookingAt?.anchors?.length ? { looking_at: { anchors: args.lookingAt.anchors } } : {}),
-            ...(args.earlierCited?.length ? { earlier_cited: { anchors: args.earlierCited } } : {}),
         });
     }
     catch (e) {
