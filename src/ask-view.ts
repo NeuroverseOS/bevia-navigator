@@ -646,6 +646,13 @@ export class BeviaChatView extends ItemView {
                 void navigator.clipboard.writeText(r.text).then(() => { copy.setText("Copied"); window.setTimeout(() => copy.setText("Copy"), 1500); }, () => copy.setText("Couldn't copy"));
             };
         }
+        if (r.sources && r.sources.length > 0) {
+            const fold = box.createEl("details", { cls: "bevia-chat-sources" });
+            fold.createEl("summary", { text: `Where this came from (${r.sources.length})` });
+            const list = fold.createEl("ul");
+            for (const line of r.sources)
+                list.createEl("li", { cls: "bevia-chat-small", text: line.replace(/^\d+\.\s*/, "") });
+        }
         if (r.pages && r.pages.length > 0) {
             const row = box.createDiv({ cls: "bevia-chat-where" });
             for (const pg of r.pages) {
@@ -707,7 +714,8 @@ export class BeviaChatView extends ItemView {
         this.label(box, "Coach");
         if (r.say)
             box.createEl("p", { cls: "bevia-chat-text", text: r.say });
-        box.createEl("p", { cls: "bevia-chat-text bevia-chat-question", text: r.question });
+        if (r.question)
+            box.createEl("p", { cls: "bevia-chat-text bevia-chat-question", text: r.question });
         if (r.options.length > 0) {
             const ol = box.createEl("ol");
             for (const o of r.options)

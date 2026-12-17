@@ -103,6 +103,7 @@ export interface AskOption {
 export type AskReply = {
     kind: "answer";
     text: string;
+    sources?: string[];
     general: string[];
     reasoning: string[];
     cited: string[];
@@ -208,11 +209,16 @@ export function askReplyOf(rpc: unknown): AskReply {
         reasoning?: unknown;
     } | undefined)?.reasoning);
     const prose = proseLines.length > 0 ? [proseLines.join(" "), reasoning.join(" "), general.join(" ")].filter(Boolean).join("\n\n") : "";
+    const narrated = (p.narration as {
+        ok?: unknown;
+    } | undefined)?.ok === true && plain ? plain : "";
+    const sourcesSaid = stringsOf(p.sources_said);
     return {
         kind: "answer",
-        text: [prose || plain || md, madeOf.length > 0 ? `What your World is made of:\n${madeOf.map((x) => `- ${x}`).join("\n")}` : ""].filter(Boolean).join("\n\n"),
-        general,
-        reasoning,
+        text: [narrated || prose || plain || md, madeOf.length > 0 ? `What your World is made of:\n${madeOf.map((x) => `- ${x}`).join("\n")}` : ""].filter(Boolean).join("\n\n"),
+        general: narrated ? [] : general,
+        reasoning: narrated ? [] : reasoning,
+        ...(narrated && sourcesSaid.length ? { sources: sourcesSaid } : {}),
         ...citedOf(p),
         askBack,
         gaps: stringsOf(p.honest_gaps),
@@ -241,15 +247,16 @@ export function coachReplyOf(rpc: unknown): CoachReply {
     if (out.kind !== "ok")
         return { kind: "unavailable", reason: reasonOf(out.reason) };
     const c = out.payload.coach as Record<string, unknown> | undefined;
-    if (!c || typeof c.question !== "string" || !c.question.trim())
-        return { kind: "unavailable", reason: "Coach's reply had no question." };
+    const said = (v: unknown) => typeof v === "string" && v.trim().length > 0;
+    if (!c || !(said(c.question) || said(c.say) || (Array.isArray(c.options) && (c.options as unknown[]).some(said))))
+        return { kind: "unavailable", reason: "Coach's reply was empty." };
     const ev = Array.isArray(c.evidence) ? (c.evidence as Array<Record<string, unknown>>) : [];
     const model = out.payload.model;
     return {
         kind: "reply",
         ...(typeof model === "string" && model.trim() ? { model: model.trim() } : {}),
         say: typeof c.say === "string" && c.say.trim() ? c.say.trim() : null,
-        question: c.question.trim(),
+        question: typeof c.question === "string" ? c.question.trim() : "",
         options: Array.isArray(c.options) ? (c.options as unknown[]).filter((o): o is string => typeof o === "string" && o.trim().length > 0) : [],
         evidence: ev
             .filter((e) => typeof e.matter_id === "string" && e.matter_id)
